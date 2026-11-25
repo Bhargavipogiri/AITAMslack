@@ -67,13 +67,51 @@ function verify_csrf(): void
     }
 }
 
-function e(mixed $value): string
-{
-    return htmlspecialchars(
-        (string)$value,
-        ENT_QUOTES | ENT_SUBSTITUTE,
-        'UTF-8'
-    );
+if (!function_exists('user_avatar_url')) {
+    function user_avatar_url(?string $profileImage): string
+    {
+        $defaultAvatar = 'assets/images/default-avatar.svg';
+        $clean = trim($profileImage ?? '');
+        if ($clean === '') {
+            return $defaultAvatar;
+        }
+
+        $relativePath = ltrim(str_replace(['\\', '/'], '/', $clean), '/');
+        $projectRoot = realpath(__DIR__ . '/..');
+        if ($projectRoot === false || $relativePath === '') {
+            return $defaultAvatar;
+        }
+
+        $imagePath = realpath(
+            $projectRoot . DIRECTORY_SEPARATOR
+                . str_replace('/', DIRECTORY_SEPARATOR, $relativePath)
+        );
+        $rootPrefix = rtrim($projectRoot, DIRECTORY_SEPARATOR) . DIRECTORY_SEPARATOR;
+        if (
+            $imagePath === false
+            || !is_file($imagePath)
+            || strncasecmp($imagePath, $rootPrefix, strlen($rootPrefix)) !== 0
+        ) {
+            return $defaultAvatar;
+        }
+
+        return htmlspecialchars(
+            $relativePath,
+            ENT_QUOTES | ENT_SUBSTITUTE,
+            'UTF-8'
+        );
+    }
+}
+
+if (!function_exists('e')) {
+    function e(mixed $value): string
+    {
+        return htmlspecialchars(
+            (string)$value,
+            ENT_QUOTES | ENT_SUBSTITUTE,
+            'UTF-8'
+        );
+    }
 }
 
 function set_flash(string $type, string $message): void

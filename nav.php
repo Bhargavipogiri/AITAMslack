@@ -1,51 +1,5 @@
 <?php
-require_once __DIR__ . '/admin/includes/platform-settings.php';
-$currentPage = basename(
-    parse_url($_SERVER['REQUEST_URI'] ?? '', PHP_URL_PATH) ?: 'index.php'
-);
-if (session_status() === PHP_SESSION_NONE && !headers_sent()) {
-    session_start();
-}
-
-$is_logged_in = isset($_SESSION['user_id']);
-$currentPage = basename(parse_url($_SERVER['REQUEST_URI'] ?? '', PHP_URL_PATH) ?: 'index.php');
-$profileName = trim((string)($_SESSION['full_name'] ?? 'User'));
-$profileRole = (string)($_SESSION['role'] ?? '');
-if (strcasecmp(trim($profileRole), 'faculty') === 0) {
-    $profileName = trim(preg_replace('/^Sri\s+/iu', '', $profileName) ?? $profileName);
-}
-$profile_image = $_SESSION['profile_image'] ?? '';
-$profileImagePath = is_string($profile_image) ? trim($profile_image) : '';
-$profileFilePath = $profileImagePath !== ''
-    ? ltrim(str_replace(['/', '\\'], DIRECTORY_SEPARATOR, $profileImagePath), DIRECTORY_SEPARATOR)
-    : '';
-$projectRoot = realpath(__DIR__);
-$documentRoot = realpath($_SERVER['DOCUMENT_ROOT'] ?? '');
-$projectUrlBase = '';
-if ($projectRoot !== false && $documentRoot !== false) {
-    $normalizedProjectRoot = str_replace('\\', '/', $projectRoot);
-    $normalizedDocumentRoot = rtrim(str_replace('\\', '/', $documentRoot), '/');
-    if (stripos($normalizedProjectRoot, $normalizedDocumentRoot . '/') === 0) {
-        $projectUrlBase = substr($normalizedProjectRoot, strlen($normalizedDocumentRoot));
-    }
-}
-$profileImageUrl = rtrim($projectUrlBase, '/') . '/' . str_replace('\\', '/', $profileFilePath);
-$hasProfileImage = $profileFilePath !== ''
-    && $projectRoot !== false
-    && is_file($projectRoot . DIRECTORY_SEPARATOR . $profileFilePath);
-$profileInitial = implode('', array_map(
-    static fn($word) => mb_strtoupper(mb_substr($word, 0, 1, 'UTF-8'), 'UTF-8'),
-    array_slice(preg_split('/\s+/', trim($profileName), -1, PREG_SPLIT_NO_EMPTY) ?: [], 0, 2)
-)) ?: '?';
-?>
-<!-- College Connect Navbar -->
-
-
-<?php
-if (session_status() === PHP_SESSION_NONE && !headers_sent()) {
-    session_start();
-}
-
+require_once __DIR__ . '/includes/bootstrap.php';
 require_once __DIR__ . '/admin/includes/platform-settings.php';
 
 $currentPage = basename(
@@ -62,33 +16,8 @@ if (strcasecmp(trim($profileRole), 'faculty') === 0) {
         preg_replace('/^Sri\s+/iu', '', $profileName) ?? $profileName
     );
 }
-
 $profile_image = $_SESSION['profile_image'] ?? '';
-$profileImagePath = is_string($profile_image) ? trim($profile_image) : '';
-
-$profileFilePath = $profileImagePath !== ''
-    ? ltrim(str_replace(['/', '\\'], DIRECTORY_SEPARATOR, $profileImagePath), DIRECTORY_SEPARATOR)
-    : '';
-
-$projectRoot = realpath(__DIR__);
-$documentRoot = realpath($_SERVER['DOCUMENT_ROOT'] ?? '');
-$projectUrlBase = '';
-if ($projectRoot !== false && $documentRoot !== false) {
-    $normalizedProjectRoot = str_replace('\\', '/', $projectRoot);
-    $normalizedDocumentRoot = rtrim(str_replace('\\', '/', $documentRoot), '/');
-    if (stripos($normalizedProjectRoot, $normalizedDocumentRoot . '/') === 0) {
-        $projectUrlBase = substr($normalizedProjectRoot, strlen($normalizedDocumentRoot));
-    }
-}
-$profileImageUrl = rtrim($projectUrlBase, '/') . '/' . str_replace('\\', '/', $profileFilePath);
-$hasProfileImage = $profileFilePath !== ''
-    && $projectRoot !== false
-    && is_file($projectRoot . DIRECTORY_SEPARATOR . $profileFilePath);
-
-$profileInitial = implode('', array_map(
-    static fn($word) => mb_strtoupper(mb_substr($word, 0, 1, 'UTF-8'), 'UTF-8'),
-    array_slice(preg_split('/\s+/', trim($profileName), -1, PREG_SPLIT_NO_EMPTY) ?: [], 0, 2)
-)) ?: '?';
+$profileImageUrl = user_avatar_url(is_string($profile_image) ? $profile_image : null);
 ?>
 
 <!-- College Connect Navbar -->
@@ -142,16 +71,12 @@ $profileInitial = implode('', array_map(
                         <button class="nav-profile-trigger" id="profileMenuBtn" type="button"
                             aria-expanded="false" aria-haspopup="true">
 
-                            <?php if ($hasProfileImage): ?>
+                            <span class="nav-avatar-container">
                                 <img class="nav-avatar-img"
-                                    src="<?= htmlspecialchars($profileImageUrl, ENT_QUOTES, 'UTF-8') ?>"
-                                    alt=""
-                                    onerror="this.onerror=null;this.outerHTML='<span class=&quot;nav-avatar-fallback&quot; aria-hidden=&quot;true&quot;><?= htmlspecialchars($profileInitial, ENT_QUOTES, 'UTF-8') ?></span>'">
-                            <?php else: ?>
-                                <span class="nav-avatar-fallback" aria-hidden="true">
-                                    <?= htmlspecialchars($profileInitial, ENT_QUOTES, 'UTF-8') ?>
-                                </span>
-                            <?php endif; ?>
+                                    src="<?= $profileImageUrl ?>"
+                                    alt="User Avatar"
+                                    onerror="this.onerror=null;this.src='assets/images/default-avatar.svg';">
+                            </span>
 
                             <span class="nav-user-meta">
                                 <span class="nav-user-name">
@@ -204,16 +129,12 @@ $profileInitial = implode('', array_map(
                     <button class="nav-profile-trigger" type="button"
                         aria-expanded="false" aria-haspopup="true">
 
-                        <?php if ($hasProfileImage): ?>
-                            <img class="nav-avatar-img"
-                                src="<?= htmlspecialchars($profileImageUrl, ENT_QUOTES, 'UTF-8') ?>"
-                                alt=""
-                                onerror="this.onerror=null;this.outerHTML='<span class=&quot;nav-avatar-fallback&quot; aria-hidden=&quot;true&quot;><?= htmlspecialchars($profileInitial, ENT_QUOTES, 'UTF-8') ?></span>'">
-                        <?php else: ?>
-                            <span class="nav-avatar-fallback" aria-hidden="true">
-                                <?= htmlspecialchars($profileInitial, ENT_QUOTES, 'UTF-8') ?>
-                            </span>
-                        <?php endif; ?>
+                        <span class="nav-avatar-container" id="navAvatarContainer">
+                            <img class="nav-avatar-img" id="navUserAvatar"
+                                src="<?= $profileImageUrl ?>"
+                                alt="User Avatar"
+                                onerror="this.onerror=null;this.src='assets/images/default-avatar.svg';">
+                        </span>
 
                         <span class="nav-user-meta">
                             <span class="nav-user-name">
@@ -494,6 +415,11 @@ $profileInitial = implode('', array_map(
     place-items: center;
     border-radius: 50%;
     object-fit: cover;
+}
+
+.nav-avatar-container {
+    display: inline-flex;
+    flex: 0 0 36px;
 }
 
 .nav-avatar-fallback {

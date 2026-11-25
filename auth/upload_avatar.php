@@ -84,7 +84,7 @@ if (($_POST['action'] ?? '') === 'remove') {
         $respond(500, ['success' => false, 'message' => 'Unable to remove your profile picture.']);
     }
 
-    $_SESSION['profile_image'] = '';
+    $_SESSION['profile_image'] = null;
     $respond(200, ['success' => true]);
 }
 
@@ -227,5 +227,5 @@ if (preg_match('~\Auploads/avatars/([A-Za-z0-9._-]+)\z~D', $previousImage, $matc
 $respond(200, [
     'success' => true,
     'message' => 'Profile picture updated successfully.',
-    'profile_image' => $relativePath,
+    'profile_image' => $relativePath . '?v=' . time(),
 ]);

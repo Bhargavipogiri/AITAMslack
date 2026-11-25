@@ -1,6 +1,6 @@
 
 <?php
-session_start();
+require_once __DIR__ . '/includes/bootstrap.php';
 
 if (!isset($_SESSION['user_id'])) {
     header('Location: login.php');
@@ -17,8 +17,7 @@ if ($userId === false || $userId < 1) {
 if (empty($_SESSION['csrf_token'])) {
     $_SESSION['csrf_token'] = bin2hex(random_bytes(32));
 }
-
-require_once __DIR__ . '/config/db.php';
+$csrfToken = (string)$_SESSION['csrf_token'];
 
 try {
     $userStmt = $pdo->prepare(
@@ -47,7 +46,10 @@ $_SESSION['full_name'] = $user['full_name'];
 $_SESSION['email'] = $user['email'];
 $_SESSION['department'] = $user['department'];
 $_SESSION['role'] = $user['role'];
-$_SESSION['profile_image'] = $user['profile_image'] ?? '';
+$profileImage = $user['profile_image'] ?? null;
+$_SESSION['profile_image'] = is_string($profileImage) && trim($profileImage) !== ''
+    ? $profileImage
+    : null;
 
 $formatActivityDate = static function ($value): string {
     if (!is_string($value) || $value === '') {
@@ -233,6 +235,7 @@ try {
     }
 }
 
+<<<<<<< HEAD
 /* =====================================
    FETCH QUESTIONS FROM OTHER USERS
    ALL APPROVED QUESTIONS EXCEPT OWN
@@ -280,14 +283,21 @@ try {
    DEFAULT PROFILE
 ===================================== */
 
+=======
+$storedProfileImage = $user['profile_image'] ?? null;
+$resolvedProfileImage = user_avatar_url($storedProfileImage);
+>>>>>>> 99df428 (Add default user avatar, instant navbar avatar sync, and profile questions history)
 $defaultProfile = [
     'name' => (string)$user['full_name'],
     'email' => (string)$user['email'],
     'department' => (string)($user['department'] ?? ''),
     'role' => (string)($user['role'] ?? ''),
     'points' => (float)($user['points'] ?? 0),
-    'profile_image' => '',
+    'profile_image' => $resolvedProfileImage === 'assets/images/default-avatar.svg'
+        ? 'assets/images/default-avatar.svg'
+        : (string)$storedProfileImage,
 ];
+<<<<<<< HEAD
 
 $storedProfileImage = trim((string)($user['profile_image'] ?? ''));
 
@@ -305,6 +315,8 @@ if (
     $defaultProfile['profile_image'] = $storedProfileImage;
 }
 
+=======
+>>>>>>> 99df428 (Add default user avatar, instant navbar avatar sync, and profile questions history)
 $displayProfileName = trim($defaultProfile['name']);
 
 if (strcasecmp((string)$defaultProfile['role'], 'faculty') === 0) {
@@ -466,19 +478,9 @@ select:focus-visible {
   border-radius:50%;
   border:5px solid var(--surface);
   background:linear-gradient(145deg,#BDE8F5,#4988C4);
-  color:#0F2854;
-  display:flex;
-  align-items:center;
-  justify-content:center;
-  font-size:43px;
-  font-weight:750;
-  overflow:hidden;
-}
-
-.avatar img {
-  width:100%;
-  height:100%;
+  display:block;
   object-fit:cover;
+  overflow:hidden;
 }
 
 .photo-upload {
@@ -1336,6 +1338,60 @@ select:focus-visible {
     transition-duration:.01ms !important;
   }
 }
+<<<<<<< HEAD
+=======
+.page { max-width: 1080px; }
+.profile-card, .card { transition: box-shadow .25s ease, transform .25s ease; }
+.profile-card:hover, .card:hover { box-shadow: 0 16px 42px rgba(15,40,84,.12); }
+.profile-cover { height:190px; overflow:hidden; }
+.profile-cover::before, .profile-cover::after {
+  content:""; position:absolute; border:1px solid rgba(255,255,255,.18); border-radius:50%;
+  width:310px; height:310px; right:8%; top:-205px;
+}
+.profile-cover::after { width:210px; height:210px; right:24%; top:-125px; }
+.cover-decoration { font-size:clamp(70px,10vw,118px); right:30px; bottom:8px; }
+.profile-main { padding-bottom:35px; }
+.profile-name { letter-spacing:-1px; }
+.profile-subtitle { display:flex; align-items:center; gap:9px; flex-wrap:wrap; }
+.profile-role-badge { font-size:11px; font-weight:750; letter-spacing:.3px; color:#14734f; background:#e6f7ef; border:1px solid #c6eedb; border-radius:999px; padding:4px 9px; }
+.profile-meta { gap:10px; }
+.meta-item { padding:9px 12px; border:1px solid var(--border); border-radius:999px; background:var(--surface); }
+.meta-item span:first-child { font-size:15px; }
+.btn { box-shadow:0 2px 5px rgba(15,40,84,.04); }
+.btn-primary { box-shadow:0 7px 16px rgba(28,77,141,.2); }
+.card { border-radius:20px; }
+.section-title { display:flex; align-items:center; gap:10px; }
+.section-title::before { content:""; width:5px; height:20px; border-radius:9px; background:linear-gradient(var(--secondary),var(--cyan)); }
+.info-item { padding:14px 15px; border:1px solid var(--border); border-radius:13px; background:var(--surface); transition:transform .18s,border-color .18s; }
+.info-item:hover { transform:translateY(-2px); border-color:#b9d4eb; }
+.info-label { text-transform:uppercase; letter-spacing:.55px; font-size:10px; }
+.profile-tabs { gap:4px; padding:5px; border:1px solid var(--border); border-radius:14px; background:var(--muted-bg); margin:0 0 24px; }
+.profile-tab { border:0; border-radius:10px; padding:12px 17px; transition:background .2s,color .2s,box-shadow .2s; }
+.profile-tab.active { background:var(--surface); color:var(--blue); box-shadow:0 3px 10px rgba(15,40,84,.09); }
+.question-item { padding:20px; margin:0 -2px; border:1px solid transparent; border-bottom-color:var(--border); border-radius:14px; transition:background .2s,border-color .2s; }
+.question-item:hover { background:var(--surface); border-color:var(--border); }
+.question-category { display:inline-flex; padding:5px 9px; border-radius:999px; background:var(--muted-bg); }
+.question-title { margin-top:12px; }
+.stat-button { padding:7px 10px; border-radius:8px; background:var(--muted-bg); transition:background .2s; }
+.stat-button:hover { background:var(--muted-bg); }
+.empty-state { border:1px dashed var(--border); border-radius:15px; background:var(--surface); }
+.modal { animation:modalIn .2s ease-out; }
+@keyframes modalIn { from { opacity:0; transform:translateY(10px) scale(.985); } to { opacity:1; transform:translateY(0) scale(1); } }
+.modal-overlay { opacity:0; transition:opacity .18s ease; }
+.modal-overlay.show { opacity:1; }
+.form-group input:focus, .form-group textarea:focus, .form-group select:focus { border-color:var(--secondary); background:var(--surface); box-shadow:0 0 0 4px rgba(73,136,196,.12); }
+.toast { display:flex; align-items:center; gap:9px; }
+.toast::before { content:"✓"; display:grid; place-items:center; width:21px; height:21px; border-radius:50%; background:#ffffff24; font-weight:800; }
+.profile-progress { margin-top:23px; max-width:450px; }
+.progress-top { display:flex; justify-content:space-between; gap:12px; color:var(--muted); font-size:12px; margin-bottom:8px; }
+.progress-track { height:7px; border-radius:99px; overflow:hidden; background:#e8eff6; }
+.progress-fill { height:100%; width:0; border-radius:inherit; background:linear-gradient(90deg,var(--secondary),#68c3d8); transition:width .35s ease; }
+.profile-quick-actions { display:flex; flex-wrap:wrap; gap:8px; margin-top:15px; }
+.quick-action { display:inline-block; border:1px solid var(--border); background:var(--surface); color:var(--blue); border-radius:9px; padding:8px 11px; font-size:12px; font-weight:700; text-decoration:none; transition:.2s; }
+.quick-action:hover { background:#eef6fc; border-color:#b8d4ed; transform:translateY(-1px); }
+@media(max-width:700px) { .profile-cover { height:145px; } .profile-progress { max-width:none; } .profile-tabs { width:100%; } .profile-tab { flex:1; padding:11px 8px; font-size:13px; } }
+@media(prefers-reduced-motion:reduce) { *,*::before,*::after { animation-duration:.01ms !important; transition-duration:.01ms !important; } }
+>>>>>>> 99df428 (Add default user avatar, instant navbar avatar sync, and profile questions history)
 
 </style>
 
@@ -1343,7 +1399,12 @@ select:focus-visible {
 
 <body>
 
-<?php include __DIR__ . '/nav.php'; ?>
+<?php
+include __DIR__ . '/nav.php';
+if (session_status() === PHP_SESSION_ACTIVE) {
+    session_write_close();
+}
+?>
 
 <main class="page">
 
@@ -1360,8 +1421,16 @@ select:focus-visible {
       <div class="profile-top">
 
         <div class="avatar-wrap">
+<<<<<<< HEAD
 
           <div class="avatar" id="profileAvatar"></div>
+=======
+          <img
+            class="avatar"
+            id="profileAvatarImg"
+            src="<?= user_avatar_url($user['profile_image'] ?? null) ?>"
+            alt="User Avatar">
+>>>>>>> 99df428 (Add default user avatar, instant navbar avatar sync, and profile questions history)
 
           <button class="photo-upload"
                   id="photoButton"
@@ -1443,6 +1512,7 @@ select:focus-visible {
         </div>
 
         <div class="profile-quick-actions">
+<<<<<<< HEAD
 
           <button class="quick-action" id="copyEmailButton" type="button">
             ✉ Copy email
@@ -1452,6 +1522,10 @@ select:focus-visible {
             ▤ View my questions
           </button>
 
+=======
+          <button class="quick-action" id="copyEmailButton" type="button">✉ Copy email</button>
+          <a class="quick-action" href="questions-history.php">▤ View my questions</a>
+>>>>>>> 99df428 (Add default user avatar, instant navbar avatar sync, and profile questions history)
         </div>
 
       </div>
@@ -1607,6 +1681,7 @@ select:focus-visible {
 <script>
 
 const $ = id => document.getElementById(id);
+<<<<<<< HEAD
 
 const defaultProfile = <?= json_encode(
     $defaultProfile,
@@ -1627,11 +1702,17 @@ const csrfToken = <?= json_encode(
     $_SESSION['csrf_token'],
     JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT
 ) ?>;
+=======
+const defaultProfile = <?= json_encode($defaultProfile, JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_INVALID_UTF8_SUBSTITUTE) ?>;
+const defaultQuestions = <?= json_encode($defaultQuestions, JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_INVALID_UTF8_SUBSTITUTE) ?>;
+const csrfToken = <?= json_encode($csrfToken, JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT) ?>;
+>>>>>>> 99df428 (Add default user avatar, instant navbar avatar sync, and profile questions history)
 
 let profile = { ...defaultProfile };
 let questions = defaultQuestions;
 let currentPhoto = profile.profile_image || "";
 let toastTimer;
+const DEFAULT_AVATAR_PATH = "assets/images/default-avatar.svg";
 
 /* =====================================
    HELPER FUNCTIONS
@@ -1648,15 +1729,41 @@ function escapeHTML(value) {
 }
 
 function safeURL(value) {
+  const candidate = typeof value === "string" ? value.trim() : "";
+  if (!candidate) return "";
+
   try {
+<<<<<<< HEAD
     const url = new URL(value, window.location.href);
 
     return ["https:", "http:"].includes(url.protocol)
       ? url.href
       : "";
 
+=======
+    const url = new URL(candidate, window.location.href);
+    return ["https:", "http:"].includes(url.protocol) ? url.href : "";
+>>>>>>> 99df428 (Add default user avatar, instant navbar avatar sync, and profile questions history)
   } catch {
     return "";
+  }
+}
+
+async function fetchJSON(url, options) {
+  const controller = new AbortController();
+  const timeoutId = setTimeout(() => controller.abort(), 15000);
+
+  try {
+    const response = await fetch(url, { ...options, signal: controller.signal });
+    const result = await response.json();
+    return { response, result };
+  } catch (error) {
+    if (error instanceof Error && error.name === "AbortError") {
+      throw new Error("The request timed out. Please try again.");
+    }
+    throw error;
+  } finally {
+    clearTimeout(timeoutId);
   }
 }
 
@@ -1679,6 +1786,7 @@ function roleLabel(role) {
   return labels[String(role || "").toLowerCase()] || "Role not provided";
 }
 
+<<<<<<< HEAD
 function initials(name) {
   const initialName = String(name || "").trim().split(/\s+/).slice(0,2);
 
@@ -1723,6 +1831,19 @@ function renderAvatar() {
     avatar.textContent = initials(profile.name);
 
   }
+=======
+function renderAvatar() {
+  const avatar = $("profileAvatarImg");
+  avatar.alt = "User Avatar";
+  avatar.onerror = () => {
+    avatar.onerror = null;
+    currentPhoto = DEFAULT_AVATAR_PATH;
+    profile.profile_image = DEFAULT_AVATAR_PATH;
+    avatar.src = safeURL(DEFAULT_AVATAR_PATH);
+    syncNavbarAvatar(DEFAULT_AVATAR_PATH);
+  };
+  avatar.src = safeURL(currentPhoto) || safeURL(DEFAULT_AVATAR_PATH);
+>>>>>>> 99df428 (Add default user avatar, instant navbar avatar sync, and profile questions history)
 }
 
 /* =====================================
@@ -1802,6 +1923,7 @@ function renderProfile() {
 
 }
 
+<<<<<<< HEAD
 /* =====================================
    NAVBAR PROFILE
 ===================================== */
@@ -1860,6 +1982,18 @@ function syncNavbarAvatar(photoUrl, fullName) {
 
   }
 
+=======
+function syncNavbarAvatar(photoUrl) {
+  const avatarURL = safeURL(photoUrl || "") || safeURL(DEFAULT_AVATAR_PATH);
+  document.querySelectorAll(".nav-avatar-container img").forEach(avatar => {
+    avatar.alt = "User Avatar";
+    avatar.onerror = () => {
+      avatar.onerror = null;
+      avatar.src = safeURL(DEFAULT_AVATAR_PATH);
+    };
+    avatar.src = avatarURL;
+  });
+>>>>>>> 99df428 (Add default user avatar, instant navbar avatar sync, and profile questions history)
 }
 
 function syncNavbarProfile() {
@@ -1882,8 +2016,12 @@ function syncNavbarProfile() {
 
   });
 
+<<<<<<< HEAD
   syncNavbarAvatar(profile.profile_image || "", name);
 
+=======
+  syncNavbarAvatar(profile.profile_image || "");
+>>>>>>> 99df428 (Add default user avatar, instant navbar avatar sync, and profile questions history)
 }
 
 /* =====================================
@@ -2383,9 +2521,13 @@ $("editForm").addEventListener("submit", async event => {
   });
 
   try {
+<<<<<<< HEAD
 
     const response = await fetch("auth/update_profile.php", {
 
+=======
+    const { response, result } = await fetchJSON("auth/update_profile.php", {
+>>>>>>> 99df428 (Add default user avatar, instant navbar avatar sync, and profile questions history)
       method: "POST",
 
       headers: {
@@ -2396,8 +2538,11 @@ $("editForm").addEventListener("submit", async event => {
       body: JSON.stringify(updates)
 
     });
+<<<<<<< HEAD
 
     const result = await response.json();
+=======
+>>>>>>> 99df428 (Add default user avatar, instant navbar avatar sync, and profile questions history)
 
     if (!response.ok || !result.success) {
 
@@ -2461,6 +2606,7 @@ $("copyEmailButton").addEventListener("click", async () => {
 
 });
 
+<<<<<<< HEAD
 $("viewQuestionsButton").addEventListener("click", () => {
 
   setActivityTab("questions");
@@ -2475,6 +2621,9 @@ $("viewQuestionsButton").addEventListener("click", () => {
 /* =====================================
    PHOTO UPLOAD
 ===================================== */
+=======
+/* PHOTO UPLOAD */
+>>>>>>> 99df428 (Add default user avatar, instant navbar avatar sync, and profile questions history)
 
 const photoButton = $("photoButton");
 
@@ -2539,9 +2688,13 @@ $("removePhotoButton").addEventListener("click", async event => {
   formData.append("action", "remove");
 
   try {
+<<<<<<< HEAD
 
     const response = await fetch("auth/upload_avatar.php", {
 
+=======
+    const { response, result } = await fetchJSON("auth/upload_avatar.php", {
+>>>>>>> 99df428 (Add default user avatar, instant navbar avatar sync, and profile questions history)
       method: "POST",
 
       headers: {
@@ -2551,9 +2704,12 @@ $("removePhotoButton").addEventListener("click", async event => {
       body: formData
 
     });
+<<<<<<< HEAD
 
     const result = await response.json();
 
+=======
+>>>>>>> 99df428 (Add default user avatar, instant navbar avatar sync, and profile questions history)
     if (!response.ok || !result.success) {
 
       throw new Error(
@@ -2648,9 +2804,13 @@ $("photoInput").addEventListener("change", async event => {
   formData.append("avatar", file);
 
   try {
+<<<<<<< HEAD
 
     const response = await fetch("auth/upload_avatar.php", {
 
+=======
+    const { response, result } = await fetchJSON("auth/upload_avatar.php", {
+>>>>>>> 99df428 (Add default user avatar, instant navbar avatar sync, and profile questions history)
       method: "POST",
 
       headers: {
@@ -2660,8 +2820,11 @@ $("photoInput").addEventListener("change", async event => {
       body: formData
 
     });
+<<<<<<< HEAD
 
     const result = await response.json();
+=======
+>>>>>>> 99df428 (Add default user avatar, instant navbar avatar sync, and profile questions history)
 
     if (!response.ok || !result.success) {
 
@@ -2671,12 +2834,23 @@ $("photoInput").addEventListener("change", async event => {
 
     }
 
+    const uploadedAvatarURL = safeURL(result.profile_image);
+    if (!uploadedAvatarURL) {
+      throw new Error("The uploaded profile picture URL is invalid.");
+    }
+
     profile.profile_image = result.profile_image;
 
     currentPhoto = result.profile_image;
+<<<<<<< HEAD
 
     renderAvatar();
 
+=======
+    $("profileAvatarImg").src = uploadedAvatarURL;
+    const navbarAvatar = $("navUserAvatar");
+    if (navbarAvatar) navbarAvatar.src = uploadedAvatarURL;
+>>>>>>> 99df428 (Add default user avatar, instant navbar avatar sync, and profile questions history)
     syncNavbarProfile();
 
     showToast("Profile picture updated!");
