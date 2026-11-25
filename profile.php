@@ -1,4 +1,3 @@
-
 <?php
 require_once __DIR__ . '/includes/bootstrap.php';
 
@@ -139,8 +138,6 @@ try {
 
 /* =====================================
    FETCH MY ANSWERS
-   answers.status:
-   Published / Pending / Hidden
 ===================================== */
 
 try {
@@ -148,11 +145,7 @@ try {
         "SELECT
             a.id,
             a.answer_text,
-            CASE a.status
-                WHEN 'Published' THEN 'APPROVED'
-                WHEN 'Pending' THEN 'PENDING'
-                ELSE 'REJECTED'
-            END AS publication_status,
+            COALESCE(a.publication_status, 'PENDING') AS publication_status,
             a.created_at,
             q.id AS question_id,
             q.question_title,
@@ -184,58 +177,9 @@ try {
     }
 
 } catch (PDOException $exception) {
-    try {
-        $answersStmt = $pdo->prepare(
-            "SELECT
-                a.id,
-                a.answer_text,
-                CASE a.status
-                    WHEN 'Published' THEN 'APPROVED'
-                    WHEN 'Pending' THEN 'PENDING'
-                    ELSE 'REJECTED'
-                END AS publication_status,
-                a.created_at,
-                q.id AS question_id,
-                q.title AS question_title,
-                q.body AS question_description,
-                c.name AS category
-             FROM answers a
-             INNER JOIN questions q ON q.id = a.question_id
-             LEFT JOIN categories c ON c.id = q.category_id
-             WHERE a.user_id = :user_id
-             ORDER BY a.created_at DESC"
-        );
-
-        $answersStmt->execute([':user_id' => $userId]);
-
-        foreach ($answersStmt->fetchAll(PDO::FETCH_ASSOC) as $answer) {
-            $defaultQuestions[] = [
-                'id' => 'answer-' . (int)$answer['id'],
-                'type' => 'answer',
-                'title' => (string)($answer['question_title'] ?? ''),
-                'description' => (string)($answer['question_description'] ?? ''),
-                'answer' => (string)($answer['answer_text'] ?? ''),
-                'category' => (string)($answer['category'] ?? ''),
-                'publication_status' => strtoupper(
-                    (string)($answer['publication_status'] ?? 'PENDING')
-                ),
-                'likes' => 0,
-                'replies' => 0,
-                'date' => $formatActivityDate($answer['created_at'] ?? null),
-            ];
-        }
-
-    } catch (PDOException $fallbackException) {
-        error_log(
-            'Profile answer history unavailable: '
-            . $exception->getMessage()
-            . ' | Alternate schema: '
-            . $fallbackException->getMessage()
-        );
-    }
+    error_log('Profile answer history unavailable: ' . $exception->getMessage());
 }
 
-<<<<<<< HEAD
 /* =====================================
    FETCH QUESTIONS FROM OTHER USERS
    ALL APPROVED QUESTIONS EXCEPT OWN
@@ -283,10 +227,9 @@ try {
    DEFAULT PROFILE
 ===================================== */
 
-=======
 $storedProfileImage = $user['profile_image'] ?? null;
 $resolvedProfileImage = user_avatar_url($storedProfileImage);
->>>>>>> 99df428 (Add default user avatar, instant navbar avatar sync, and profile questions history)
+
 $defaultProfile = [
     'name' => (string)$user['full_name'],
     'email' => (string)$user['email'],
@@ -297,26 +240,7 @@ $defaultProfile = [
         ? 'assets/images/default-avatar.svg'
         : (string)$storedProfileImage,
 ];
-<<<<<<< HEAD
 
-$storedProfileImage = trim((string)($user['profile_image'] ?? ''));
-
-$profileImageFile = $storedProfileImage !== ''
-    ? ltrim(
-        str_replace(['/', '\\'], DIRECTORY_SEPARATOR, $storedProfileImage),
-        DIRECTORY_SEPARATOR
-    )
-    : '';
-
-if (
-    $profileImageFile !== ''
-    && is_file(__DIR__ . DIRECTORY_SEPARATOR . $profileImageFile)
-) {
-    $defaultProfile['profile_image'] = $storedProfileImage;
-}
-
-=======
->>>>>>> 99df428 (Add default user avatar, instant navbar avatar sync, and profile questions history)
 $displayProfileName = trim($defaultProfile['name']);
 
 if (strcasecmp((string)$defaultProfile['role'], 'faculty') === 0) {
@@ -689,6 +613,7 @@ select:focus-visible {
 }
 
 .quick-action {
+  display:inline-block;
   border:1px solid var(--border);
   background:var(--surface);
   color:var(--blue);
@@ -696,6 +621,7 @@ select:focus-visible {
   padding:8px 11px;
   font-size:12px;
   font-weight:700;
+  text-decoration:none;
   transition:.2s;
 }
 
@@ -1338,60 +1264,6 @@ select:focus-visible {
     transition-duration:.01ms !important;
   }
 }
-<<<<<<< HEAD
-=======
-.page { max-width: 1080px; }
-.profile-card, .card { transition: box-shadow .25s ease, transform .25s ease; }
-.profile-card:hover, .card:hover { box-shadow: 0 16px 42px rgba(15,40,84,.12); }
-.profile-cover { height:190px; overflow:hidden; }
-.profile-cover::before, .profile-cover::after {
-  content:""; position:absolute; border:1px solid rgba(255,255,255,.18); border-radius:50%;
-  width:310px; height:310px; right:8%; top:-205px;
-}
-.profile-cover::after { width:210px; height:210px; right:24%; top:-125px; }
-.cover-decoration { font-size:clamp(70px,10vw,118px); right:30px; bottom:8px; }
-.profile-main { padding-bottom:35px; }
-.profile-name { letter-spacing:-1px; }
-.profile-subtitle { display:flex; align-items:center; gap:9px; flex-wrap:wrap; }
-.profile-role-badge { font-size:11px; font-weight:750; letter-spacing:.3px; color:#14734f; background:#e6f7ef; border:1px solid #c6eedb; border-radius:999px; padding:4px 9px; }
-.profile-meta { gap:10px; }
-.meta-item { padding:9px 12px; border:1px solid var(--border); border-radius:999px; background:var(--surface); }
-.meta-item span:first-child { font-size:15px; }
-.btn { box-shadow:0 2px 5px rgba(15,40,84,.04); }
-.btn-primary { box-shadow:0 7px 16px rgba(28,77,141,.2); }
-.card { border-radius:20px; }
-.section-title { display:flex; align-items:center; gap:10px; }
-.section-title::before { content:""; width:5px; height:20px; border-radius:9px; background:linear-gradient(var(--secondary),var(--cyan)); }
-.info-item { padding:14px 15px; border:1px solid var(--border); border-radius:13px; background:var(--surface); transition:transform .18s,border-color .18s; }
-.info-item:hover { transform:translateY(-2px); border-color:#b9d4eb; }
-.info-label { text-transform:uppercase; letter-spacing:.55px; font-size:10px; }
-.profile-tabs { gap:4px; padding:5px; border:1px solid var(--border); border-radius:14px; background:var(--muted-bg); margin:0 0 24px; }
-.profile-tab { border:0; border-radius:10px; padding:12px 17px; transition:background .2s,color .2s,box-shadow .2s; }
-.profile-tab.active { background:var(--surface); color:var(--blue); box-shadow:0 3px 10px rgba(15,40,84,.09); }
-.question-item { padding:20px; margin:0 -2px; border:1px solid transparent; border-bottom-color:var(--border); border-radius:14px; transition:background .2s,border-color .2s; }
-.question-item:hover { background:var(--surface); border-color:var(--border); }
-.question-category { display:inline-flex; padding:5px 9px; border-radius:999px; background:var(--muted-bg); }
-.question-title { margin-top:12px; }
-.stat-button { padding:7px 10px; border-radius:8px; background:var(--muted-bg); transition:background .2s; }
-.stat-button:hover { background:var(--muted-bg); }
-.empty-state { border:1px dashed var(--border); border-radius:15px; background:var(--surface); }
-.modal { animation:modalIn .2s ease-out; }
-@keyframes modalIn { from { opacity:0; transform:translateY(10px) scale(.985); } to { opacity:1; transform:translateY(0) scale(1); } }
-.modal-overlay { opacity:0; transition:opacity .18s ease; }
-.modal-overlay.show { opacity:1; }
-.form-group input:focus, .form-group textarea:focus, .form-group select:focus { border-color:var(--secondary); background:var(--surface); box-shadow:0 0 0 4px rgba(73,136,196,.12); }
-.toast { display:flex; align-items:center; gap:9px; }
-.toast::before { content:"✓"; display:grid; place-items:center; width:21px; height:21px; border-radius:50%; background:#ffffff24; font-weight:800; }
-.profile-progress { margin-top:23px; max-width:450px; }
-.progress-top { display:flex; justify-content:space-between; gap:12px; color:var(--muted); font-size:12px; margin-bottom:8px; }
-.progress-track { height:7px; border-radius:99px; overflow:hidden; background:#e8eff6; }
-.progress-fill { height:100%; width:0; border-radius:inherit; background:linear-gradient(90deg,var(--secondary),#68c3d8); transition:width .35s ease; }
-.profile-quick-actions { display:flex; flex-wrap:wrap; gap:8px; margin-top:15px; }
-.quick-action { display:inline-block; border:1px solid var(--border); background:var(--surface); color:var(--blue); border-radius:9px; padding:8px 11px; font-size:12px; font-weight:700; text-decoration:none; transition:.2s; }
-.quick-action:hover { background:#eef6fc; border-color:#b8d4ed; transform:translateY(-1px); }
-@media(max-width:700px) { .profile-cover { height:145px; } .profile-progress { max-width:none; } .profile-tabs { width:100%; } .profile-tab { flex:1; padding:11px 8px; font-size:13px; } }
-@media(prefers-reduced-motion:reduce) { *,*::before,*::after { animation-duration:.01ms !important; transition-duration:.01ms !important; } }
->>>>>>> 99df428 (Add default user avatar, instant navbar avatar sync, and profile questions history)
 
 </style>
 
@@ -1421,16 +1293,11 @@ if (session_status() === PHP_SESSION_ACTIVE) {
       <div class="profile-top">
 
         <div class="avatar-wrap">
-<<<<<<< HEAD
-
-          <div class="avatar" id="profileAvatar"></div>
-=======
           <img
             class="avatar"
             id="profileAvatarImg"
             src="<?= user_avatar_url($user['profile_image'] ?? null) ?>"
             alt="User Avatar">
->>>>>>> 99df428 (Add default user avatar, instant navbar avatar sync, and profile questions history)
 
           <button class="photo-upload"
                   id="photoButton"
@@ -1512,20 +1379,8 @@ if (session_status() === PHP_SESSION_ACTIVE) {
         </div>
 
         <div class="profile-quick-actions">
-<<<<<<< HEAD
-
-          <button class="quick-action" id="copyEmailButton" type="button">
-            ✉ Copy email
-          </button>
-
-          <button class="quick-action" id="viewQuestionsButton" type="button">
-            ▤ View my questions
-          </button>
-
-=======
           <button class="quick-action" id="copyEmailButton" type="button">✉ Copy email</button>
           <a class="quick-action" href="questions-history.php">▤ View my questions</a>
->>>>>>> 99df428 (Add default user avatar, instant navbar avatar sync, and profile questions history)
         </div>
 
       </div>
@@ -1681,32 +1536,10 @@ if (session_status() === PHP_SESSION_ACTIVE) {
 <script>
 
 const $ = id => document.getElementById(id);
-<<<<<<< HEAD
-
-const defaultProfile = <?= json_encode(
-    $defaultProfile,
-    JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_INVALID_UTF8_SUBSTITUTE
-) ?>;
-
-const defaultQuestions = <?= json_encode(
-    $defaultQuestions,
-    JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_INVALID_UTF8_SUBSTITUTE
-) ?>;
-
-const availableQuestions = <?= json_encode(
-    $availableQuestions,
-    JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_INVALID_UTF8_SUBSTITUTE
-) ?>;
-
-const csrfToken = <?= json_encode(
-    $_SESSION['csrf_token'],
-    JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT
-) ?>;
-=======
 const defaultProfile = <?= json_encode($defaultProfile, JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_INVALID_UTF8_SUBSTITUTE) ?>;
 const defaultQuestions = <?= json_encode($defaultQuestions, JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_INVALID_UTF8_SUBSTITUTE) ?>;
+const availableQuestions = <?= json_encode($availableQuestions, JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_INVALID_UTF8_SUBSTITUTE) ?>;
 const csrfToken = <?= json_encode($csrfToken, JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT) ?>;
->>>>>>> 99df428 (Add default user avatar, instant navbar avatar sync, and profile questions history)
 
 let profile = { ...defaultProfile };
 let questions = defaultQuestions;
@@ -1733,17 +1566,8 @@ function safeURL(value) {
   if (!candidate) return "";
 
   try {
-<<<<<<< HEAD
-    const url = new URL(value, window.location.href);
-
-    return ["https:", "http:"].includes(url.protocol)
-      ? url.href
-      : "";
-
-=======
     const url = new URL(candidate, window.location.href);
     return ["https:", "http:"].includes(url.protocol) ? url.href : "";
->>>>>>> 99df428 (Add default user avatar, instant navbar avatar sync, and profile questions history)
   } catch {
     return "";
   }
@@ -1786,52 +1610,6 @@ function roleLabel(role) {
   return labels[String(role || "").toLowerCase()] || "Role not provided";
 }
 
-<<<<<<< HEAD
-function initials(name) {
-  const initialName = String(name || "").trim().split(/\s+/).slice(0,2);
-
-  return initialName
-    .map(word => word[0]?.toUpperCase() || "")
-    .join("") || "S";
-}
-
-/* =====================================
-   AVATAR
-===================================== */
-
-function renderAvatar() {
-
-  const avatar = $("profileAvatar");
-
-  avatar.innerHTML = "";
-
-  const imageURL = safeURL(currentPhoto);
-
-  if (imageURL) {
-
-    const image = document.createElement("img");
-
-    image.src = imageURL;
-    image.alt = "";
-
-    image.addEventListener("error", () => {
-
-      currentPhoto = "";
-      profile.profile_image = "";
-
-      renderAvatar();
-      syncNavbarProfile();
-
-    }, { once: true });
-
-    avatar.appendChild(image);
-
-  } else {
-
-    avatar.textContent = initials(profile.name);
-
-  }
-=======
 function renderAvatar() {
   const avatar = $("profileAvatarImg");
   avatar.alt = "User Avatar";
@@ -1843,7 +1621,6 @@ function renderAvatar() {
     syncNavbarAvatar(DEFAULT_AVATAR_PATH);
   };
   avatar.src = safeURL(currentPhoto) || safeURL(DEFAULT_AVATAR_PATH);
->>>>>>> 99df428 (Add default user avatar, instant navbar avatar sync, and profile questions history)
 }
 
 /* =====================================
@@ -1923,66 +1700,6 @@ function renderProfile() {
 
 }
 
-<<<<<<< HEAD
-/* =====================================
-   NAVBAR PROFILE
-===================================== */
-
-function syncNavbarAvatar(photoUrl, fullName) {
-
-  const trigger = document.querySelector("#profileMenuBtn");
-
-  if (!trigger) return;
-
-  const existingAvatar = trigger.querySelector(
-    ".nav-avatar-img, .nav-avatar-fallback"
-  );
-
-  if (existingAvatar) existingAvatar.remove();
-
-  const avatarURL = safeURL(photoUrl || "");
-
-  if (avatarURL) {
-
-    const image = document.createElement("img");
-
-    image.className = "nav-avatar-img";
-    image.src = avatarURL;
-    image.alt = String(fullName || "").trim();
-
-    image.onerror = function () {
-
-      this.onerror = null;
-
-      const fallback = document.createElement("span");
-
-      fallback.className = "nav-avatar-fallback";
-
-      fallback.setAttribute("aria-hidden", "true");
-
-      fallback.textContent = initials(fullName);
-
-      this.replaceWith(fallback);
-
-    };
-
-    trigger.prepend(image);
-
-  } else {
-
-    const fallback = document.createElement("span");
-
-    fallback.className = "nav-avatar-fallback";
-
-    fallback.setAttribute("aria-hidden", "true");
-
-    fallback.textContent = initials(fullName);
-
-    trigger.prepend(fallback);
-
-  }
-
-=======
 function syncNavbarAvatar(photoUrl) {
   const avatarURL = safeURL(photoUrl || "") || safeURL(DEFAULT_AVATAR_PATH);
   document.querySelectorAll(".nav-avatar-container img").forEach(avatar => {
@@ -1993,7 +1710,6 @@ function syncNavbarAvatar(photoUrl) {
     };
     avatar.src = avatarURL;
   });
->>>>>>> 99df428 (Add default user avatar, instant navbar avatar sync, and profile questions history)
 }
 
 function syncNavbarProfile() {
@@ -2016,12 +1732,7 @@ function syncNavbarProfile() {
 
   });
 
-<<<<<<< HEAD
-  syncNavbarAvatar(profile.profile_image || "", name);
-
-=======
   syncNavbarAvatar(profile.profile_image || "");
->>>>>>> 99df428 (Add default user avatar, instant navbar avatar sync, and profile questions history)
 }
 
 /* =====================================
@@ -2521,13 +2232,7 @@ $("editForm").addEventListener("submit", async event => {
   });
 
   try {
-<<<<<<< HEAD
-
-    const response = await fetch("auth/update_profile.php", {
-
-=======
     const { response, result } = await fetchJSON("auth/update_profile.php", {
->>>>>>> 99df428 (Add default user avatar, instant navbar avatar sync, and profile questions history)
       method: "POST",
 
       headers: {
@@ -2538,11 +2243,6 @@ $("editForm").addEventListener("submit", async event => {
       body: JSON.stringify(updates)
 
     });
-<<<<<<< HEAD
-
-    const result = await response.json();
-=======
->>>>>>> 99df428 (Add default user avatar, instant navbar avatar sync, and profile questions history)
 
     if (!response.ok || !result.success) {
 
@@ -2606,24 +2306,9 @@ $("copyEmailButton").addEventListener("click", async () => {
 
 });
 
-<<<<<<< HEAD
-$("viewQuestionsButton").addEventListener("click", () => {
-
-  setActivityTab("questions");
-
-  document.querySelector(".profile-tabs").scrollIntoView({
-    behavior: "smooth",
-    block: "center"
-  });
-
-});
-
 /* =====================================
    PHOTO UPLOAD
 ===================================== */
-=======
-/* PHOTO UPLOAD */
->>>>>>> 99df428 (Add default user avatar, instant navbar avatar sync, and profile questions history)
 
 const photoButton = $("photoButton");
 
@@ -2645,7 +2330,7 @@ photoButton.addEventListener("click", event => {
 
   event.stopPropagation();
 
-  if (!safeURL(currentPhoto)) {
+  if (!safeURL(currentPhoto) || currentPhoto === DEFAULT_AVATAR_PATH) {
 
     closePhotoMenu();
 
@@ -2688,13 +2373,7 @@ $("removePhotoButton").addEventListener("click", async event => {
   formData.append("action", "remove");
 
   try {
-<<<<<<< HEAD
-
-    const response = await fetch("auth/upload_avatar.php", {
-
-=======
     const { response, result } = await fetchJSON("auth/upload_avatar.php", {
->>>>>>> 99df428 (Add default user avatar, instant navbar avatar sync, and profile questions history)
       method: "POST",
 
       headers: {
@@ -2704,12 +2383,7 @@ $("removePhotoButton").addEventListener("click", async event => {
       body: formData
 
     });
-<<<<<<< HEAD
 
-    const result = await response.json();
-
-=======
->>>>>>> 99df428 (Add default user avatar, instant navbar avatar sync, and profile questions history)
     if (!response.ok || !result.success) {
 
       throw new Error(
@@ -2718,9 +2392,9 @@ $("removePhotoButton").addEventListener("click", async event => {
 
     }
 
-    profile.profile_image = "";
+    profile.profile_image = DEFAULT_AVATAR_PATH;
 
-    currentPhoto = "";
+    currentPhoto = DEFAULT_AVATAR_PATH;
 
     renderAvatar();
 
@@ -2804,13 +2478,7 @@ $("photoInput").addEventListener("change", async event => {
   formData.append("avatar", file);
 
   try {
-<<<<<<< HEAD
-
-    const response = await fetch("auth/upload_avatar.php", {
-
-=======
     const { response, result } = await fetchJSON("auth/upload_avatar.php", {
->>>>>>> 99df428 (Add default user avatar, instant navbar avatar sync, and profile questions history)
       method: "POST",
 
       headers: {
@@ -2820,11 +2488,6 @@ $("photoInput").addEventListener("change", async event => {
       body: formData
 
     });
-<<<<<<< HEAD
-
-    const result = await response.json();
-=======
->>>>>>> 99df428 (Add default user avatar, instant navbar avatar sync, and profile questions history)
 
     if (!response.ok || !result.success) {
 
@@ -2842,15 +2505,9 @@ $("photoInput").addEventListener("change", async event => {
     profile.profile_image = result.profile_image;
 
     currentPhoto = result.profile_image;
-<<<<<<< HEAD
-
-    renderAvatar();
-
-=======
     $("profileAvatarImg").src = uploadedAvatarURL;
     const navbarAvatar = $("navUserAvatar");
     if (navbarAvatar) navbarAvatar.src = uploadedAvatarURL;
->>>>>>> 99df428 (Add default user avatar, instant navbar avatar sync, and profile questions history)
     syncNavbarProfile();
 
     showToast("Profile picture updated!");
