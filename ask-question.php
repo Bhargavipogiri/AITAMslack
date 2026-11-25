@@ -97,7 +97,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 );
             }
 
-<<<<<<< HEAD
+
             $moderation = groqRateLimitAllowed($userId, 'question')
                 ? moderateQuestion(
                     $old['title'],
@@ -152,7 +152,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             if ($insert->rowCount() !== 1 || $questionId <= 0) {
                 throw new RuntimeException(
                     'Question insert did not complete.'
-=======
+                );
+            }
+
             $validation = validateCollegeContent(
                 $connection,
                 $userId,
@@ -191,7 +193,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     $selectedCategory,
                     'groq_relevance_fallback',
                     $moderation['model'] ?? null
->>>>>>> 64e62b774cc80e4e2d0be33e0f90b0e23cf096ff
+
                 );
             }
 

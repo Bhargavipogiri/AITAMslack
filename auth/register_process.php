@@ -79,8 +79,8 @@ try {
     $password_hash = password_hash($password, PASSWORD_DEFAULT);
 
     $insertStmt = $pdo->prepare('
-        INSERT INTO users (full_name, email, department, role, password_hash)
-        VALUES (:full_name, :email, :department, :role, :password_hash)
+        INSERT INTO users (full_name, email, department, role, password_hash, profile_image)
+        VALUES (:full_name, :email, :department, :role, :password_hash, NULL)
     ');
 
     $insertStmt->execute([
@@ -90,6 +90,8 @@ try {
         ':role'          => $role,
         ':password_hash' => $password_hash,
     ]);
+
+    $_SESSION['profile_image'] = null;
 
     // 7. Redirect to login page with success message
     $_SESSION['register_success'] = 'Account created successfully! Please sign in.';
