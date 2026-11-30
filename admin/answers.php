@@ -380,17 +380,13 @@ $sql = "
         ai.detected_violations,
         ai.model AS ai_model,
         ai.api_status,
-<<<<<<< HEAD
-
         admin_review.admin_decision,
         admin_review.publication_status AS admin_publication_status,
         admin_review.admin_reviewed_at,
-        admin_review.admin_reviewer_id
-=======
+        admin_review.admin_reviewer_id,
         validation.result_code AS validation_result,
         validation.reason AS validation_reason,
         validation.category AS validation_category
->>>>>>> 64e62b774cc80e4e2d0be33e0f90b0e23cf096ff
 
     FROM answers a
 
@@ -409,7 +405,6 @@ $sql = "
               AND me.event_type = 'AI'
         )
 
-<<<<<<< HEAD
     LEFT JOIN moderation_events admin_review
         ON admin_review.id = (
             SELECT MAX(me.id)
@@ -417,14 +412,13 @@ $sql = "
             WHERE me.content_type = 'answer'
               AND me.content_id = a.id
               AND me.event_type = 'ADMIN'
-=======
+        )
     LEFT JOIN qa_validation_results validation
         ON validation.id = (
             SELECT MAX(qvr.id)
             FROM qa_validation_results qvr
             WHERE qvr.content_type = 'answer'
               AND qvr.content_id = a.id
->>>>>>> 64e62b774cc80e4e2d0be33e0f90b0e23cf096ff
         )
 
     $whereSql

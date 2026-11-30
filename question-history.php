@@ -58,7 +58,6 @@ try {
         LEFT JOIN users u
             ON u.user_id = q.user_id
 
-<<<<<<< HEAD
         LEFT JOIN moderation_events current_review
             ON current_review.id = (
                 SELECT MAX(me.id)
@@ -66,7 +65,6 @@ try {
                 WHERE me.content_type = 'question'
                   AND me.content_id = q.id
             )
-=======
         LEFT JOIN qa_validation_results validation
             ON validation.id = (
                 SELECT MAX(qvr.id)
@@ -74,9 +72,6 @@ try {
                 WHERE qvr.content_type = 'question'
                   AND qvr.content_id = q.id
             )
-
-    ";
->>>>>>> 64e62b774cc80e4e2d0be33e0f90b0e23cf096ff
 
         WHERE
             current_review.publication_status = 'APPROVED'
@@ -804,6 +799,7 @@ body[data-theme="dark"] .question-card {
                             <a
                                 href="answer.php?question_id=<?= urlencode((string)$question['id']) ?>"
                                 class="answer-btn"
+                                aria-label="Answer: <?= e($question['question_title']) ?>"
                             >
                                 Answer →
                             </a>

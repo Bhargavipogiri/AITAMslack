@@ -7,12 +7,8 @@ require_once __DIR__ . '/includes/ai_validation.php';
 require_once __DIR__ . '/lesder-db.php';
 
 $databaseError = '';
-<<<<<<< HEAD
-
-=======
 $answerValidationNotice = $_SESSION['flash']['answer_validation'] ?? null;
 unset($_SESSION['flash']['answer_validation']);
->>>>>>> 64e62b774cc80e4e2d0be33e0f90b0e23cf096ff
 $currentUserId = filter_var(
     $_SESSION['user_id'] ?? null,
     FILTER_VALIDATE_INT,
@@ -77,16 +73,6 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         }
 
         /*
-         * PREVENT USERS FROM ANSWERING
-         * THEIR OWN QUESTIONS.
-         */
-
-        if ((int)$question['user_id'] === (int)$currentUserId) {
-            header("Location: answer.php?error=ownquestion");
-            exit();
-        }
-
-        /*
          * Validate submission token.
          */
 
@@ -127,11 +113,6 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             ? $duplicateCheck['matches']
             : [];
 
-<<<<<<< HEAD
-        /*
-         * AI MODERATION
-         */
-=======
         $validation = validateCollegeContent(
             $conn,
             (int)$currentUserId,
@@ -141,8 +122,6 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             (string)$question['question_title'],
             (string)$question['question_description']
         );
->>>>>>> 64e62b774cc80e4e2d0be33e0f90b0e23cf096ff
-
         $moderation = groqRateLimitAllowed((int)$currentUserId, 'answer')
             ? moderateAnswer(
                 (string)$question['question_title'],
@@ -153,9 +132,6 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             )
             : groqModerationFailure('answer', 'rate_limited');
 
-<<<<<<< HEAD
-        $publicationStatus = moderationPublicationStatus($moderation);
-=======
         if (collegeAnswerCanUseRelevanceFallback($validation, $moderation)) {
             $validation = collegeValidationResult(
                 'answer',
@@ -185,48 +161,26 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             exit();
         }
 
-        $conn->beginTransaction();
-
         $publicationStatus = collegeAnswerCanPublish($validation, $moderation)
             ? 'APPROVED'
             : 'PENDING';
->>>>>>> 64e62b774cc80e4e2d0be33e0f90b0e23cf096ff
-
-        /*
-         * IMPORTANT:
-         * answers table uses:
-         * Published, Pending, Hidden
-         *
-         * moderation_events uses:
-         * APPROVED, PENDING, REJECTED
-         */
-
-        $answerStatus = $publicationStatus === 'APPROVED'
-            ? 'Published'
-            : 'Pending';
-
         $conn->beginTransaction();
-
-        /*
-         * INSERT ANSWER
-         *
-         * Use the actual answers.status column.
-         * Do not use answers.publication_status.
-         */
 
         $sql = "INSERT INTO answers
                 (
                     question_id,
                     user_id,
                     answer_text,
-                    status
+                    publication_status,
+                    created_at
                 )
                 VALUES
                 (
                     :question_id,
                     :user_id,
                     :answer_text,
-                    :status
+                    :publication_status,
+                    NOW()
                 )";
 
         $stmt = $conn->prepare($sql);
@@ -235,7 +189,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             'question_id' => $questionId,
             'user_id' => $currentUserId,
             'answer_text' => $answerText,
-            'status' => $answerStatus
+            'publication_status' => $publicationStatus
         ]);
 
         $answerId = (int)$conn->lastInsertId();
@@ -334,9 +288,9 @@ try {
     );
 
     /*
-     * If a specific question is selected,
-     * fetch it only if it is approved
-     * and does not belong to the logged-in user.
+     * If a specific question is selected, fetch it only if it is approved.
+     * Authors may view their own question and its relevant answers, but cannot
+     * submit an answer to their own question.
      */
 
     if ($selectedQuestionId !== false && $selectedQuestionId !== null) {
@@ -352,14 +306,12 @@ try {
                         created_at
                     FROM questions
                     WHERE id = :id
-                      AND publication_status = 'APPROVED'
-                      AND user_id <> :user_id";
+                      AND publication_status = 'APPROVED'";
 
             $stmt = $conn->prepare($sql);
 
             $stmt->execute([
-                'id' => $selectedQuestionId,
-                'user_id' => $currentUserId
+                'id' => $selectedQuestionId
             ]);
 
         } else {
@@ -430,10 +382,8 @@ try {
     $questions = $stmt->fetchAll(PDO::FETCH_ASSOC);
 
     /*
-     * FETCH ONLY PUBLISHED ANSWERS.
-     *
-     * The answers table uses status,
-     * not publication_status.
+     * Show approved answers only after relevance validation. Authors may also
+     * see their own pending or rejected answers privately.
      */
 
     $answerQuery = $conn->prepare(
@@ -459,17 +409,16 @@ try {
                   AND qvr.content_id = a.id
             )
          WHERE a.question_id = :question_id
-<<<<<<< HEAD
-           AND a.status = 'Published'
-=======
            AND (
-                a.publication_status = 'APPROVED'
+                (
+                    a.publication_status = 'APPROVED'
+                    AND validation.result_code = 'RELEVANT'
+                )
                 OR (
                     a.user_id = :viewer_id
                     AND a.publication_status IN ('PENDING', 'REJECTED')
                 )
            )
->>>>>>> 64e62b774cc80e4e2d0be33e0f90b0e23cf096ff
          ORDER BY a.created_at ASC, a.id ASC"
     );
 
@@ -943,19 +892,6 @@ body[data-theme="dark"] .question-card {
     <?php if (isset($_GET['success'])): ?>
 
         <div class="message <?= $_GET['success'] === 'approved' ? 'success' : 'review' ?>" role="status">
-<<<<<<< HEAD
-
-            <?php if ($_GET['success'] === 'approved'): ?>
-
-                Your answer has been published successfully!
-
-            <?php else: ?>
-
-                Your answer could not be automatically approved because it may be incorrect, irrelevant, or inappropriate. It has been forwarded to the administrator for review.
-
-            <?php endif; ?>
-
-=======
         <?php if ($_GET['success'] === 'approved'): ?>
             Your answer has been published successfully!
         <?php elseif ($_GET['success'] === 'irrelevant'): ?>
@@ -963,7 +899,6 @@ body[data-theme="dark"] .question-card {
         <?php else: ?>
             Your answer could not be confirmed as safe and relevant, so it was not published. The original submission is retained.
         <?php endif; ?>
->>>>>>> 64e62b774cc80e4e2d0be33e0f90b0e23cf096ff
         </div>
 
     <?php endif; ?>
@@ -993,10 +928,6 @@ body[data-theme="dark"] .question-card {
             } elseif ($_GET['error'] === 'notfound') {
 
                 echo 'The selected question was not found or is not available for answering.';
-
-            } elseif ($_GET['error'] === 'ownquestion') {
-
-                echo 'You cannot answer a question that you posted yourself.';
 
             } else {
 
@@ -1180,7 +1111,7 @@ body[data-theme="dark"] .question-card {
 
                     </form>
 
-                <?php else: ?>
+                <?php elseif (!$canAnswer): ?>
 
                     <p class="answer-meta">
                         <a href="login.php">Sign in</a> to submit an answer.
