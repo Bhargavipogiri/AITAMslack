@@ -7,10 +7,7 @@ require_once __DIR__ . '/includes/ai_validation.php';
 require_once __DIR__ . '/lesder-db.php';
 
 $databaseError = '';
-<<<<<<< HEAD
 
-=======
->>>>>>> c6b1dfa2c9c2ce43f2ebd6c708cc3b1d260ab4cd
 $answerValidationNotice = $_SESSION['flash']['answer_validation'] ?? null;
 unset($_SESSION['flash']['answer_validation']);
 $currentUserId = filter_var(
@@ -117,12 +114,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             ? $duplicateCheck['matches']
             : [];
 
-<<<<<<< HEAD
-        /*
-         * AI MODERATION
-         */
-=======
->>>>>>> c6b1dfa2c9c2ce43f2ebd6c708cc3b1d260ab4cd
+
         $validation = validateCollegeContent(
             $conn,
             (int)$currentUserId,
@@ -132,10 +124,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             (string)$question['question_title'],
             (string)$question['question_description']
         );
-<<<<<<< HEAD
 
-=======
->>>>>>> c6b1dfa2c9c2ce43f2ebd6c708cc3b1d260ab4cd
         $moderation = groqRateLimitAllowed((int)$currentUserId, 'answer')
             ? moderateAnswer(
                 (string)$question['question_title'],
@@ -146,10 +135,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             )
             : groqModerationFailure('answer', 'rate_limited');
 
-<<<<<<< HEAD
-        $publicationStatus = moderationPublicationStatus($moderation);
-=======
->>>>>>> c6b1dfa2c9c2ce43f2ebd6c708cc3b1d260ab4cd
+
         if (collegeAnswerCanUseRelevanceFallback($validation, $moderation)) {
             $validation = collegeValidationResult(
                 'answer',
@@ -182,7 +168,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $publicationStatus = collegeAnswerCanPublish($validation, $moderation)
             ? 'APPROVED'
             : 'PENDING';
-<<<<<<< HEAD
+
 
         /*
          * IMPORTANT:
@@ -197,8 +183,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             ? 'Published'
             : 'Pending';
 
-=======
->>>>>>> c6b1dfa2c9c2ce43f2ebd6c708cc3b1d260ab4cd
+
         $conn->beginTransaction();
 
         $sql = "INSERT INTO answers
@@ -931,7 +916,6 @@ body[data-theme="dark"] .question-card {
     <?php if (isset($_GET['success'])): ?>
 
         <div class="message <?= $_GET['success'] === 'approved' ? 'success' : 'review' ?>" role="status">
-<<<<<<< HEAD
 
             <?php if ($_GET['success'] === 'approved'): ?>
 
@@ -942,9 +926,6 @@ body[data-theme="dark"] .question-card {
                 Your answer could not be automatically approved because it may be incorrect, irrelevant, or inappropriate. It has been forwarded to the administrator for review.
 
             <?php endif; ?>
-
-=======
->>>>>>> c6b1dfa2c9c2ce43f2ebd6c708cc3b1d260ab4cd
         <?php if ($_GET['success'] === 'approved'): ?>
             Your answer has been published successfully!
         <?php elseif ($_GET['success'] === 'irrelevant'): ?>
