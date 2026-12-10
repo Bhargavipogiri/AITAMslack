@@ -42,20 +42,6 @@ $mainMenu = [
     ],
 
     [
-<<<<<<< HEAD
-    'title' => 'Reports Management',
-    'icon' => 'bi-flag',
-    'link' => '/AITAMslack/admin/reports.php',
-=======
-<<<<<<< HEAD
-=======
-        'title' => 'Reports Management',
-        'icon' => 'bi-flag',
-        'link' => '/AITAMslack/admin/reports.php'
-    ],
-    [
->>>>>>> c6b1dfa2c9c2ce43f2ebd6c708cc3b1d260ab4cd
->>>>>>> fabe5c5a47e745cc5f60878753cd1cba43d57e87
         'title' => 'Verified College Facts',
         'icon' => 'bi-journal-check',
         'link' => '/AITAMslack/admin/verified-facts.php'

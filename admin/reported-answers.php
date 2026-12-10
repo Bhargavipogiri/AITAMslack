@@ -108,7 +108,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         if ($newStatus === 'resolved') {
 
             $answerStmt = $pdo->prepare(
-                "SELECT id, question_id, status
+                "SELECT id, question_id, publication_status
                  FROM answers
                  WHERE id = :id
                  FOR UPDATE"
@@ -129,11 +129,11 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                  * already hidden.
                  */
 
-                if ($answer['status'] !== 'Hidden') {
+                if ($answer['publication_status'] !== 'REJECTED') {
 
                     $hideStmt = $pdo->prepare(
                         "UPDATE answers
-                         SET status = 'Hidden'
+                         SET publication_status = 'REJECTED'
                          WHERE id = :id"
                     );
 
@@ -161,7 +161,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                                SELECT 1
                                FROM answers
                                WHERE question_id = :question_id
-                                 AND status = 'Published'
+                                 AND publication_status = 'APPROVED'
                            )"
                     );
 
@@ -346,7 +346,7 @@ $sql = "
 
         a.answer_text,
         a.question_id,
-        a.status AS answer_status,
+        a.publication_status AS answer_status,
 
         q.question_title,
 
