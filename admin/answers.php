@@ -55,6 +55,71 @@ $message = is_string($message) ? $message : '';
 
 unset($_SESSION['flash_message']);
 
+function restrictActiveUserFromPage(PDO $pdo, int $userId): array
+{
+    $adminId = filter_var(
+        $_SESSION['admin_id'] ?? null,
+        FILTER_VALIDATE_INT,
+        ['options' => ['min_range' => 1]]
+    );
+
+    if ($adminId === false) {
+        return [false, 'Unable to verify the administrator account.'];
+    }
+
+    $identityStmt = $pdo->prepare(
+        'SELECT u.email AS user_email, au.email AS admin_email
+         FROM users u
+         CROSS JOIN admin_users au
+         WHERE u.user_id = :user_id
+           AND au.id = :admin_id
+         LIMIT 1'
+    );
+    $identityStmt->execute([
+        ':user_id' => $userId,
+        ':admin_id' => $adminId
+    ]);
+    $identity = $identityStmt->fetch(PDO::FETCH_ASSOC);
+
+    if (!$identity) {
+        return [false, 'The selected user is unavailable.'];
+    }
+
+    if (
+        !is_string($identity['user_email'] ?? null) ||
+        !is_string($identity['admin_email'] ?? null) ||
+        trim($identity['user_email']) === '' ||
+        trim($identity['admin_email']) === ''
+    ) {
+        return [false, 'Unable to verify the selected account.'];
+    }
+
+    if (strcasecmp(trim($identity['user_email']), trim($identity['admin_email'])) === 0) {
+        return [false, 'You cannot restrict your own account.'];
+    }
+
+    $updateStmt = $pdo->prepare(
+        "UPDATE users
+         SET status = 'blocked'
+         WHERE user_id = :user_id
+           AND status = 'active'
+           AND NOT EXISTS (
+               SELECT 1
+               FROM admin_users au
+               WHERE au.id = :admin_id
+                 AND LOWER(au.email) = LOWER(users.email)
+           )"
+    );
+    $updateStmt->execute([
+        ':user_id' => $userId,
+        ':admin_id' => $adminId
+    ]);
+
+    return $updateStmt->rowCount() === 1
+        ? [true, 'User account restricted successfully.']
+        : [false, 'The account is already blocked or unavailable.'];
+}
+
 /* -------------------------------------------------
    FETCH CATEGORIES
 ------------------------------------------------- */
@@ -97,6 +162,30 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
         $_SESSION['flash_message'] =
             'Your session expired. Refresh and try again.';
+
+    } elseif ($action === 'restrict_user') {
+
+        $userIdInput = $_POST['user_id'] ?? null;
+        $userId = is_string($userIdInput)
+            ? filter_var(
+                $userIdInput,
+                FILTER_VALIDATE_INT,
+                ['options' => ['min_range' => 1]]
+            )
+            : false;
+
+        if ($userId === false) {
+            $_SESSION['flash_message'] = 'Invalid user account.';
+        } else {
+            try {
+                $restrictionResult = restrictActiveUserFromPage($pdo, (int)$userId);
+                $_SESSION['flash_message'] = $restrictionResult[1];
+            } catch (PDOException $exception) {
+                error_log('Answer-page user restriction failed: ' . $exception->getMessage());
+                $_SESSION['flash_message'] =
+                    'Unable to restrict the user account. Please try again.';
+            }
+        }
 
     } elseif (
         $answerId === false ||
@@ -367,10 +456,12 @@ $sql = "
         q.question_description,
         q.category,
 
+        author.user_id AS author_user_id,
         author.full_name AS author_name,
         author.email AS author_email,
         author.department AS author_department,
         author.role AS author_role,
+        author.status AS author_status,
 
         ai.ai_decision,
         ai.publication_status AS ai_publication_status,
@@ -457,6 +548,118 @@ $answers = $stmt->fetchAll(PDO::FETCH_ASSOC);
     <link rel="stylesheet" href="../assets/css/root.css">
     <link rel="stylesheet" href="../assets/css/admin.css">
     <link rel="stylesheet" href="../assets/css/answers.css">
+
+    <style>
+        .user-action-buttons {
+            display: flex;
+            align-items: center;
+            gap: 7px;
+        }
+
+        .user-action-buttons button {
+            width: 34px;
+            height: 34px;
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            border: 1px solid var(--border-default);
+            border-radius: var(--radius-sm);
+            background: var(--bg-surface);
+            color: var(--color-primary);
+            transition: background var(--transition-fast), border-color var(--transition-fast), transform var(--transition-fast);
+        }
+
+        .user-action-buttons .restrict-user-btn {
+            color: var(--color-danger);
+        }
+
+        .user-action-buttons button:hover:not(:disabled) {
+            border-color: var(--border-strong);
+            background: var(--bg-surface-muted);
+            transform: translateY(-1px);
+        }
+
+        .user-action-buttons button:disabled {
+            cursor: not-allowed;
+            opacity: 0.55;
+        }
+
+        #userDetailsModal .modal-content,
+        #userRestrictionModal .modal-content {
+            overflow: hidden;
+            border: 1px solid var(--border-default);
+            border-radius: var(--radius-lg);
+            background: #fff;
+            box-shadow: var(--shadow-lg);
+        }
+
+        #userDetailsModal .modal-header,
+        #userRestrictionModal .modal-header {
+            padding: 22px 24px 16px;
+            border-bottom: 1px solid var(--border-default);
+        }
+
+        #userDetailsModal .modal-title,
+        #userRestrictionModal .modal-title {
+            color: var(--text-primary);
+            font-size: 19px;
+            font-weight: 700;
+        }
+
+        #userDetailsModal .modal-body,
+        #userRestrictionModal .modal-body {
+            padding: 20px 24px 24px;
+            color: var(--text-secondary);
+        }
+
+        .user-detail-row {
+            display: flex;
+            justify-content: space-between;
+            gap: 18px;
+            padding: 11px 0;
+            border-bottom: 1px solid var(--border-default);
+        }
+
+        .user-detail-row:first-child {
+            padding-top: 0;
+        }
+
+        .user-detail-row:last-child {
+            padding-bottom: 0;
+            border-bottom: 0;
+        }
+
+        .user-detail-row strong {
+            color: var(--text-primary);
+            font-weight: 650;
+        }
+
+        .user-detail-row span {
+            text-align: right;
+            overflow-wrap: anywhere;
+        }
+
+        #userRestrictionModal .modal-footer {
+            padding: 16px 24px 22px;
+            border-top: 0;
+        }
+
+        @media (max-width: 575.98px) {
+            #userDetailsModal .modal-header,
+            #userRestrictionModal .modal-header {
+                padding: 18px 18px 14px;
+            }
+
+            #userDetailsModal .modal-body,
+            #userRestrictionModal .modal-body {
+                padding: 18px;
+            }
+
+            #userRestrictionModal .modal-footer {
+                padding: 12px 18px 18px;
+            }
+        }
+    </style>
 
 </head>
 
@@ -663,6 +866,7 @@ $answers = $stmt->fetchAll(PDO::FETCH_ASSOC);
                                 <th>Author</th>
                                 <th>Status</th>
                                 <th>Submitted Date</th>
+                                <th>User Actions</th>
                                 <th>Manage</th>
 
                             </tr>
@@ -883,6 +1087,42 @@ $answers = $stmt->fetchAll(PDO::FETCH_ASSOC);
 
                                         <td>
 
+                                            <?php if (!empty($answer['author_user_id'])): ?>
+                                                <div class="user-action-buttons">
+                                                    <button
+                                                        type="button"
+                                                        class="user-details-trigger"
+                                                        title="View User Details"
+                                                        aria-label="View user details"
+                                                        data-name="<?= e($answer['author_name']) ?>"
+                                                        data-email="<?= e($answer['author_email']) ?>"
+                                                        data-role="<?= e($answer['author_role']) ?>"
+                                                        data-department="<?= e($answer['author_department']) ?>"
+                                                        data-phone="Not available"
+                                                    >
+                                                        <i class="bi bi-eye"></i>
+                                                    </button>
+                                                    <button
+                                                        type="button"
+                                                        class="restrict-user-btn"
+                                                        title="<?= $answer['author_status'] === 'active' ? 'Restrict User' : 'User already blocked' ?>"
+                                                        aria-label="<?= $answer['author_status'] === 'active' ? 'Restrict User' : 'User already blocked' ?>"
+                                                        data-user-id="<?= e($answer['author_user_id']) ?>"
+                                                        data-name="<?= e($answer['author_name']) ?>"
+                                                        data-email="<?= e($answer['author_email']) ?>"
+                                                        <?= $answer['author_status'] === 'active' ? '' : 'disabled' ?>
+                                                    >
+                                                        <i class="bi bi-person-slash"></i>
+                                                    </button>
+                                                </div>
+                                            <?php else: ?>
+                                                <span class="text-muted">Unavailable</span>
+                                            <?php endif; ?>
+
+                                        </td>
+
+                                        <td>
+
                                             <form method="POST" class="status-form">
 
                                                 <input
@@ -896,20 +1136,6 @@ $answers = $stmt->fetchAll(PDO::FETCH_ASSOC);
                                                     name="answer_id"
                                                     value="<?= e($answer['id']) ?>"
                                                 >
-
-                                                <?php if ($answer['publication_status'] !== 'APPROVED'): ?>
-
-                                                    <button
-                                                        type="submit"
-                                                        name="action"
-                                                        value="approve"
-                                                        class="update-btn"
-                                                        onclick="return confirm('Publish this answer?')"
-                                                    >
-                                                        Publish
-                                                    </button>
-
-                                                <?php endif; ?>
 
                                                 <?php if ($answer['publication_status'] !== 'REJECTED'): ?>
 
@@ -937,7 +1163,7 @@ $answers = $stmt->fetchAll(PDO::FETCH_ASSOC);
 
                                 <tr>
 
-                                    <td colspan="7" class="no-data text-center">
+                                    <td colspan="8" class="no-data text-center">
 
                                         <i class="bi bi-inbox"></i>
 
@@ -961,11 +1187,94 @@ $answers = $stmt->fetchAll(PDO::FETCH_ASSOC);
 
     </div>
 
+    <div class="modal fade" id="userDetailsModal" tabindex="-1" aria-labelledby="userDetailsTitle" aria-hidden="true">
+        <div class="modal-dialog modal-dialog-centered">
+            <div class="modal-content">
+                <div class="modal-header">
+                    <h5 class="modal-title" id="userDetailsTitle">User Details</h5>
+                    <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+                </div>
+                <div class="modal-body">
+                    <div class="user-detail-row"><strong>Name</strong><span id="userDetailsName"></span></div>
+                    <div class="user-detail-row"><strong>Email</strong><span id="userDetailsEmail"></span></div>
+                    <div class="user-detail-row"><strong>Role</strong><span id="userDetailsRole"></span></div>
+                    <div class="user-detail-row"><strong>Department</strong><span id="userDetailsDepartment"></span></div>
+                    <div class="user-detail-row"><strong>Phone</strong><span id="userDetailsPhone">Not available</span></div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <div class="modal fade" id="userRestrictionModal" tabindex="-1" aria-labelledby="userRestrictionTitle" aria-hidden="true">
+        <div class="modal-dialog modal-dialog-centered">
+            <div class="modal-content">
+                <form method="POST" id="userRestrictionForm">
+                    <div class="modal-header">
+                        <h5 class="modal-title" id="userRestrictionTitle">Restrict User</h5>
+                        <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+                    </div>
+                    <div class="modal-body">
+                        <p class="mb-1"><strong id="restrictionUserName"></strong></p>
+                        <p class="mb-0" id="restrictionUserEmail"></p>
+                        <p class="mt-3 mb-0">Are you sure you want to restrict this user's account? The user will no longer be able to access their account.</p>
+                    </div>
+                    <div class="modal-footer">
+                        <input type="hidden" name="csrf_token" value="<?= e($csrfToken) ?>">
+                        <input type="hidden" name="user_id" id="restrictionUserId">
+                        <input type="hidden" name="action" value="restrict_user">
+                        <button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal">Cancel</button>
+                        <button type="submit" class="btn btn-danger" id="restrictionSubmit">Restricted</button>
+                    </div>
+                </form>
+            </div>
+        </div>
+    </div>
+
     <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.8/dist/js/bootstrap.bundle.min.js"></script>
 
     <script src="../assets/js/admin.js"></script>
 
     <script src="../assets/js/answers.js"></script>
+    <script>
+        document.addEventListener('DOMContentLoaded', function () {
+            const detailsModal = document.getElementById('userDetailsModal');
+            const restrictionModal = document.getElementById('userRestrictionModal');
+            const restrictionForm = document.getElementById('userRestrictionForm');
+            const restrictionSubmit = document.getElementById('restrictionSubmit');
+
+            document.querySelectorAll('.user-details-trigger').forEach(function (button) {
+                button.addEventListener('click', function () {
+                    document.getElementById('userDetailsName').textContent = button.dataset.name || 'Not available';
+                    document.getElementById('userDetailsEmail').textContent = button.dataset.email || 'Not available';
+                    document.getElementById('userDetailsRole').textContent = button.dataset.role || 'Not available';
+                    document.getElementById('userDetailsDepartment').textContent = button.dataset.department || 'Not available';
+                    document.getElementById('userDetailsPhone').textContent = button.dataset.phone || 'Not available';
+                    window.bootstrap.Modal.getOrCreateInstance(detailsModal).show();
+                });
+            });
+
+            document.querySelectorAll('.restrict-user-btn:not(:disabled)').forEach(function (button) {
+                button.addEventListener('click', function () {
+                    document.getElementById('restrictionUserId').value = button.dataset.userId || '';
+                    document.getElementById('restrictionUserName').textContent = button.dataset.name || '';
+                    document.getElementById('restrictionUserEmail').textContent = button.dataset.email || '';
+                    restrictionSubmit.disabled = false;
+                    restrictionSubmit.textContent = 'Restricted';
+                    window.bootstrap.Modal.getOrCreateInstance(restrictionModal).show();
+                });
+            });
+
+            restrictionForm.addEventListener('submit', function (event) {
+                if (restrictionSubmit.disabled) {
+                    event.preventDefault();
+                    return;
+                }
+
+                restrictionSubmit.disabled = true;
+                restrictionSubmit.textContent = 'Processing...';
+            });
+        });
+    </script>
 
 </body>
 </html>

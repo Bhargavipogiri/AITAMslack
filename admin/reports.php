@@ -511,6 +511,33 @@ $reports = $reportsStmt->fetchAll(PDO::FETCH_ASSOC);
             background: #d7e6fa;
         }
 
+        .user-action-buttons {
+            display: flex;
+            align-items: center;
+            gap: 7px;
+        }
+
+        .user-action-buttons button {
+            width: 34px;
+            height: 34px;
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            border: 1px solid var(--border-default);
+            border-radius: var(--radius-sm);
+            background: var(--bg-surface);
+            color: var(--color-primary);
+        }
+
+        .user-action-buttons .restrict-user-btn {
+            color: var(--color-danger);
+        }
+
+        .user-action-buttons button:disabled {
+            cursor: not-allowed;
+            opacity: 0.55;
+        }
+
         /* PAGINATION */
 
         .report-pagination {
@@ -878,6 +905,7 @@ $reports = $reportsStmt->fetchAll(PDO::FETCH_ASSOC);
                             <th>Priority</th>
                             <th>Submitted Date</th>
                             <th>Status</th>
+                            <th>User Actions</th>
                             <th>Action</th>
                         </tr>
 
@@ -959,6 +987,17 @@ $reports = $reportsStmt->fetchAll(PDO::FETCH_ASSOC);
                                 </td>
 
                                 <td>
+                                    <div class="user-action-buttons" title="Reported content owner unavailable">
+                                        <button type="button" disabled aria-label="View user details unavailable">
+                                            <i class="bi bi-eye"></i>
+                                        </button>
+                                        <button type="button" class="restrict-user-btn" disabled aria-label="Restrict user unavailable">
+                                            <i class="bi bi-person-slash"></i>
+                                        </button>
+                                    </div>
+                                </td>
+
+                                <td>
 
                                     <button
                                         type="button"
@@ -998,7 +1037,7 @@ $reports = $reportsStmt->fetchAll(PDO::FETCH_ASSOC);
 
                         <tr>
 
-                            <td colspan="8" class="text-center py-5">
+                            <td colspan="9" class="text-center py-5">
 
                                 <i class="bi bi-inbox fs-2 text-secondary"></i>
 

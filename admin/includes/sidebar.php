@@ -42,18 +42,6 @@ $mainMenu = [
     ],
 
     [
-        'title' => 'Verified College Facts',
-        'icon' => 'bi-journal-check',
-        'link' => '/AITAMslack/admin/verified-facts.php'
-    ],
-
-    [
-        'title' => 'Moderation History',
-        'icon' => 'bi-shield-check',
-        'link' => '/AITAMslack/admin/moderation-history.php'
-    ],
-
-    [
         'title' => 'Reported Questions',
         'icon' => 'bi-flag',
         'link' => '/AITAMslack/admin/reported-questions.php'
@@ -63,12 +51,6 @@ $mainMenu = [
         'title' => 'Reported Answers',
         'icon' => 'bi-flag-fill',
         'link' => '/AITAMslack/admin/reported-answers.php'
-    ],
-
-    [
-        'title' => 'Announcements Management',
-        'icon' => 'bi-megaphone',
-        'link' => '/AITAMslack/admin/announcements.php'
     ],
 
     [
