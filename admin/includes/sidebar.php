@@ -5,53 +5,66 @@ require_once __DIR__ . '/platform-settings.php';
 
 $currentPage = basename($_SERVER['PHP_SELF'] ?? '');
 
+/* =====================================
+   MAIN MENU
+===================================== */
+
 $mainMenu = [
+
     [
         'title' => 'Dashboard',
         'icon' => 'bi-grid',
         'link' => '/AITAMslack/admin/dashboard.php'
     ],
+
     [
         'title' => 'User Management',
         'icon' => 'bi-people',
         'link' => '/AITAMslack/admin/users.php'
     ],
+
     [
         'title' => 'Question Management',
         'icon' => 'bi-chat',
         'link' => '/AITAMslack/admin/questions.php'
     ],
+
     [
         'title' => 'Answer Management',
         'icon' => 'bi-chat-left-text',
         'link' => '/AITAMslack/admin/answers.php'
     ],
+
     [
-<<<<<<< HEAD
-    'title' => 'Reports Management',
-    'icon' => 'bi-flag',
-    'link' => '/AITAMslack/admin/reports.php'
-=======
+        'title' => 'Reports Management',
+        'icon' => 'bi-flag',
+        'link' => '/AITAMslack/admin/reports.php'
+    ],
+
+    [
         'title' => 'Verified College Facts',
         'icon' => 'bi-journal-check',
         'link' => '/AITAMslack/admin/verified-facts.php'
     ],
+
     [
         'title' => 'Moderation History',
         'icon' => 'bi-shield-check',
         'link' => '/AITAMslack/admin/moderation-history.php'
->>>>>>> 64e62b774cc80e4e2d0be33e0f90b0e23cf096ff
     ],
+
     [
         'title' => 'Reported Questions',
         'icon' => 'bi-flag',
         'link' => '/AITAMslack/admin/reported-questions.php'
     ],
+
     [
         'title' => 'Reported Answers',
         'icon' => 'bi-flag-fill',
         'link' => '/AITAMslack/admin/reported-answers.php'
     ],
+
     [
         'title' => 'Announcements Management',
         'icon' => 'bi-megaphone',
@@ -59,30 +72,39 @@ $mainMenu = [
     ],
 
     [
-    'title' => 'Event Management',
-    'icon' => 'bi-calendar-event',
-    'link' => '/AITAMslack/admin/events.php'
+        'title' => 'Event Management',
+        'icon' => 'bi-calendar-event',
+        'link' => '/AITAMslack/admin/events.php'
     ]
+
 ];
 
+/* =====================================
+   ACCOUNT MENU
+===================================== */
+
 $accountMenu = [
+
     [
         'title' => 'Settings',
         'icon' => 'bi-gear',
         'link' => '/AITAMslack/admin/settings.php'
     ],
+
     [
         'title' => 'My Profile',
         'icon' => 'bi-person-circle',
         'link' => '/AITAMslack/admin/my_profile.php'
     ]
+
 ];
 
 ?>
 
 <aside class="sidebar" id="sidebar">
 
-    <!-- Branding -->
+    <!-- BRANDING -->
+
     <div class="sidebar-brand">
 
         <div class="brand-icon">
@@ -112,7 +134,8 @@ $accountMenu = [
 
     <div class="sidebar-divider"></div>
 
-    <!-- Main Menu -->
+    <!-- MAIN MENU -->
+
     <div class="menu-section">
 
         <p class="menu-heading">MAIN MENU</p>
@@ -126,6 +149,7 @@ $accountMenu = [
                     <a
                         href="<?= htmlspecialchars($item['link'], ENT_QUOTES, 'UTF-8') ?>"
                         class="menu-link <?= basename($item['link']) === $currentPage ? 'active' : '' ?>"
+                        <?= basename($item['link']) === $currentPage ? 'aria-current="page"' : '' ?>
                     >
 
                         <i class="bi <?= htmlspecialchars($item['icon'], ENT_QUOTES, 'UTF-8') ?>"></i>
@@ -146,7 +170,8 @@ $accountMenu = [
 
     <div class="sidebar-divider"></div>
 
-    <!-- Account Menu -->
+    <!-- ACCOUNT MENU -->
+
     <div class="menu-section">
 
         <p class="menu-heading">ACCOUNT</p>
@@ -160,6 +185,7 @@ $accountMenu = [
                     <a
                         href="<?= htmlspecialchars($item['link'], ENT_QUOTES, 'UTF-8') ?>"
                         class="menu-link <?= basename($item['link']) === $currentPage ? 'active' : '' ?>"
+                        <?= basename($item['link']) === $currentPage ? 'aria-current="page"' : '' ?>
                     >
 
                         <i class="bi <?= htmlspecialchars($item['icon'], ENT_QUOTES, 'UTF-8') ?>"></i>
@@ -178,7 +204,8 @@ $accountMenu = [
 
     </div>
 
-    <!-- Logout -->
+    <!-- LOGOUT -->
+
     <div class="sidebar-logout">
 
         <a

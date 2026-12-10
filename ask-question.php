@@ -1,31 +1,52 @@
 
 <?php
-
 require_once __DIR__ . '/includes/bootstrap.php';
+
+/* =====================================
+   ERROR REPORTING
+===================================== */
+
+error_reporting(E_ALL);
+ini_set('log_errors', '1');
+
+/* =====================================
+   LOGIN PROTECTION
+===================================== */
+
+$user = require_login();
+
+$userId = (int)($user['user_id'] ?? $user['id'] ?? 0);
+
+error_log('ASK QUESTION DEBUG: Login successful. User ID: ' . $userId);
+
+if ($userId <= 0) {
+    redirect('login.php');
+}
+
+/* =====================================
+   LOAD AI HELPERS
+===================================== */
+
 require_once __DIR__ . '/includes/ai_helpers.php';
 require_once __DIR__ . '/includes/ai_validation.php';
 
-$user = require_login();
-$userId = (int)($user['user_id'] ?? $user['id'] ?? 0);
+error_log('ASK QUESTION DEBUG: AI helpers loaded');
+
+/* =====================================
+   PAGE VARIABLES
+===================================== */
 
 $pageTitle = 'Ask a question';
+
+$pageStylesheet = '/AITAMslack/assets/css/ask-question.css';
+
 $errors = [];
 
 $old = [
     'title' => '',
     'body' => '',
-    'category_id' => ''
+    'category_id' => '',
 ];
-
-$textLength = static function (string $value): int {
-    return function_exists('mb_strlen')
-        ? mb_strlen($value)
-        : strlen($value);
-};
-
-/* =====================================
-   LOAD PREDEFINED CATEGORIES
-===================================== */
 
 $categories = [
     'Admissions',
@@ -34,8 +55,14 @@ $categories = [
     'Campus Life',
 ];
 
+$textLength = static function (string $value): int {
+    return function_exists('mb_strlen')
+        ? mb_strlen($value, 'UTF-8')
+        : strlen($value);
+};
+
 /* =====================================
-   PROCESS QUESTION SUBMISSION
+   PROCESS FORM SUBMISSION
 ===================================== */
 
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
@@ -45,114 +72,69 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     $titleInput = $_POST['title'] ?? '';
     $bodyInput = $_POST['body'] ?? '';
     $categoryInput = $_POST['category_id'] ?? '';
-    $old['title'] = is_string($titleInput) ? trim($titleInput) : '';
-    $old['body'] = is_string($bodyInput) ? trim($bodyInput) : '';
+
+    $old['title'] = is_string($titleInput)
+        ? trim($titleInput)
+        : '';
+
+    $old['body'] = is_string($bodyInput)
+        ? trim($bodyInput)
+        : '';
+
     $old['category_id'] = is_string($categoryInput)
         ? trim($categoryInput)
         : '';
 
     $selectedCategory = '';
 
-    // Validate title
-    if (
-        $textLength($old['title']) < 15 ||
-        $textLength($old['title']) > 220
-    ) {
-        $errors[] = 'Your title must be between 15 and 220 characters.';
+    /* TITLE VALIDATION */
+
+    $titleLength = $textLength($old['title']);
+
+    if ($titleLength < 15 || $titleLength > 220) {
+        $errors[] = 'Question title must contain between 15 and 220 characters.';
     }
 
-    // Validate description
-    if (
-        $textLength($old['body']) < 30 ||
-        $textLength($old['body']) > 10000
-    ) {
-        $errors[] = 'Your question details must be between 30 and 10,000 characters.';
+    /* DESCRIPTION VALIDATION */
+
+    $bodyLength = $textLength($old['body']);
+
+    if ($bodyLength < 30 || $bodyLength > 10000) {
+        $errors[] = 'Question details must contain between 30 and 10,000 characters.';
     }
 
-    // Validate category
-    if (
-        $old['category_id'] === '' ||
-        !in_array($old['category_id'], $categories, true)
-    ) {
+    /* CATEGORY VALIDATION */
 
-        $errors[] = 'Please select a valid category.';
-
+    if (!in_array($old['category_id'], $categories, true)) {
+        $errors[] = 'Please select a valid question category.';
     } else {
-
         $selectedCategory = $old['category_id'];
-
     }
 
-    if (!$errors) {
+    /* DATABASE AND AI VALIDATION */
+
+    if ($errors === []) {
+
         $connection = db();
 
         try {
+
+            /* CHECK SUBMISSION TOKEN */
+
+            $submissionToken = $_POST['submission_token'] ?? null;
+
             if (!consumeModerationSubmissionToken(
                 'question',
                 0,
-                $_POST['submission_token'] ?? null
+                $submissionToken
             )) {
                 throw new InvalidArgumentException(
-                    'This question form has already been submitted or expired.'
+                    'The submission token is invalid or expired.'
                 );
             }
 
-<<<<<<< HEAD
-            $moderation = groqRateLimitAllowed($userId, 'question')
-                ? moderateQuestion(
-                    $old['title'],
-                    $old['body']
-                )
-                : groqModerationFailure('question', 'rate_limited');
+            /* COLLEGE CONTENT VALIDATION */
 
-            $connection->beginTransaction();
-
-            
-            $publicationStatus = moderationPublicationStatus($moderation);
-            error_log('========== QUESTION AI DEBUG ==========');
-            error_log('AI OK: ' . var_export($moderation['ok'] ?? null, true));
-            error_log('API STATUS: ' . ($moderation['api_status'] ?? 'missing'));
-            error_log('AI MODEL: ' . ($moderation['model'] ?? 'missing'));
-            error_log('AI DECISION: ' . ($moderation['moderation']['decision'] ?? 'missing'));
-            error_log('AI REASON: ' . ($moderation['moderation']['reason'] ?? 'missing'));
-            error_log('AI CONFIDENCE: ' . var_export($moderation['moderation']['confidence'] ?? null, true));
-            error_log('COLLEGE RELATED: ' . var_export($moderation['moderation']['is_college_related'] ?? null, true));
-            error_log('MEANINGFUL: ' . var_export($moderation['moderation']['is_meaningful'] ?? null, true));
-            error_log('DUPLICATE: ' . var_export($moderation['moderation']['is_duplicate'] ?? null, true));
-            error_log('VULGAR: ' . var_export($moderation['moderation']['is_vulgar'] ?? null, true));
-            error_log('ABUSIVE: ' . var_export($moderation['moderation']['is_abusive'] ?? null, true));
-            error_log('SPAM: ' . var_export($moderation['moderation']['is_spam'] ?? null, true));
-            error_log('FINAL PUBLICATION STATUS: ' . $publicationStatus);
-            error_log('======================================');
-
-            $insert = $connection->prepare(
-                'INSERT INTO questions
-                (
-                    user_id,
-                    question_title,
-                    question_description,
-                    category,
-                    status,
-                    created_at
-                )
-                VALUES (?, ?, ?, ?, ?, NOW())'
-            );
-
-            $insert->execute([
-                $userId,
-                $old['title'],
-                $old['body'],
-                $selectedCategory,
-                'Pending'
-            ]);
-
-
-            $questionId = (int)$connection->lastInsertId();
-
-            if ($insert->rowCount() !== 1 || $questionId <= 0) {
-                throw new RuntimeException(
-                    'Question insert did not complete.'
-=======
             $validation = validateCollegeContent(
                 $connection,
                 $userId,
@@ -161,66 +143,181 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 $old['body'],
                 $old['title']
             );
+            
+            error_log('========== COLLEGE VALIDATION RESULT ==========');
+            error_log('RESULT: ' . ($validation['result'] ?? 'missing'));
+            error_log('API STATUS: ' . ($validation['api_status'] ?? 'missing'));
+            error_log('MODEL: ' . ($validation['model'] ?? 'missing'));
+            error_log('CATEGORY: ' . ($validation['category'] ?? 'missing'));
+            error_log('REASON: ' . ($validation['reason'] ?? 'missing'));
+            error_log('===============================================');
+            /* DETERMINE WHETHER GROQ CHECK IS NEEDED */
 
-            $needsGroqCheck = $validation['result'] === 'RELEVANT_AND_SUPPORTED' ||
+            $needsGroqCheck =
+                ($validation['result'] ?? '') === 'RELEVANT_AND_SUPPORTED' ||
                 (
-                    $validation['result'] === 'REVIEW_REQUIRED' &&
+                    ($validation['result'] ?? '') === 'REVIEW_REQUIRED' &&
                     ($validation['api_status'] ?? 'ok') !== 'ok'
                 );
-            $moderation = $needsGroqCheck &&
+
+            /* GROQ AI MODERATION */
+
+            if (
+                $needsGroqCheck &&
                 groqRateLimitAllowed($userId, 'question')
-                ? moderateQuestion(
+            ) {
+
+                $moderation = moderateQuestion(
                     $old['title'],
                     $old['body'],
                     [],
                     $selectedCategory
-                )
-                : groqModerationFailure(
-                    'question',
-                    $needsGroqCheck ? 'rate_limited' : 'not_required'
                 );
 
-            if (collegeQuestionCanUseRelevanceFallback(
-                $validation,
-                $moderation,
-                $selectedCategory
-            )) {
+            } elseif ($needsGroqCheck) {
+
+                $moderation = groqModerationFailure(
+                    'question',
+                    'rate_limited'
+                );
+
+            } else {
+
+                $moderation = groqModerationFailure(
+                    'question',
+                    'not_required'
+                );
+            }
+
+            /* RELEVANCE FALLBACK */
+
+            if (
+                collegeQuestionCanUseRelevanceFallback(
+                    $validation,
+                    $moderation,
+                    $selectedCategory
+                )
+            ) {
+
                 $validation = collegeValidationResult(
                     'question',
                     'RELEVANT_AND_SUPPORTED',
                     $selectedCategory,
                     'groq_relevance_fallback',
                     $moderation['model'] ?? null
->>>>>>> 64e62b774cc80e4e2d0be33e0f90b0e23cf096ff
                 );
             }
 
-            $groqCategoryMismatch = !empty($moderation['ok']) &&
+            /* CATEGORY MATCH CHECK */
+
+            $groqCategoryMismatch =
+                !empty($moderation['ok']) &&
                 !collegeQuestionModerationMatchesCategory(
                     $moderation,
                     $selectedCategory
                 );
 
+            /* DEBUG LOGGING */
+
+            error_log('========== QUESTION AI DEBUG ==========');
+
+            error_log(
+                'AI OK: ' .
+                var_export($moderation['ok'] ?? false, true)
+            );
+
+            error_log(
+                'API STATUS: ' .
+                ($moderation['api_status'] ?? 'missing')
+            );
+
+            error_log(
+                'AI MODEL: ' .
+                ($moderation['model'] ?? 'missing')
+            );
+
+            error_log(
+                'AI DECISION: ' .
+                ($moderation['moderation']['decision'] ?? 'missing')
+            );
+
+            error_log(
+                'AI REASON: ' .
+                ($moderation['moderation']['reason'] ?? 'missing')
+            );
+
+            error_log(
+                'VALIDATION RESULT: ' .
+                ($validation['result'] ?? 'missing')
+            );
+
+            error_log(
+                'VALIDATION API STATUS: ' .
+                ($validation['api_status'] ?? 'missing')
+            );
+
+            error_log('CATEGORY: ' . $selectedCategory);
+
+            error_log(
+                'CATEGORY MISMATCH: ' .
+                var_export($groqCategoryMismatch, true)
+            );
+
+            error_log('======================================');
+
+            /* BLOCK INVALID QUESTIONS */
+
             if (
                 collegeQuestionValidationBlocksSubmission($validation) ||
                 $groqCategoryMismatch
             ) {
+
                 if ($groqCategoryMismatch) {
-                    $errors[] = 'This question does not match the selected category. Please choose the correct category or revise the question.';
+
+                    $errors[] =
+                        'Your question does not match the selected category. Please review your question and category.';
+
                 } else {
-                    $errors[] = match ($validation['result']) {
-                        'IRRELEVANT' => 'This question is not relevant to the selected category. Please choose the correct category or ask about Admissions, Academics, Placements, or Campus Life.',
-                        'NEEDS_CLARIFICATION' => 'Please clarify how your question relates to the selected college category and submit it again.',
-                        'POTENTIALLY_INCORRECT', 'UNSUPPORTED' => 'This question could not be validated as relevant to the selected category. Please review it and try again.',
-                        'REVIEW_REQUIRED' => 'Topic validation could not be completed. Your question was not submitted; please try again shortly.',
-                        default => 'Topic validation could not be completed. Your question was not submitted; please try again shortly.',
+
+                    $validationResult = $validation['result'] ?? '';
+
+                    $errors[] = match ($validationResult) {
+
+                        'IRRELEVANT' =>
+                            'Your question is not relevant to the selected category. Please select the correct category.',
+
+                        'NEEDS_CLARIFICATION' =>
+                            'Your question needs more clarification. Please provide clear details.',
+
+                        'POTENTIALLY_INCORRECT', 'UNSUPPORTED' =>
+                            'Your question could not be validated against the selected category. Please review it and try again.',
+
+                        'REVIEW_REQUIRED' =>
+                            'Topic validation could not be completed. Please try again later.',
+
+                        default =>
+                            'Your question could not be validated. Please try again.',
                     };
                 }
+
             } else {
+
+                /* PUBLICATION STATUS */
+
+                $publicationStatus = moderationPublicationStatus(
+                    $moderation
+                );
+
+                error_log(
+                    'FINAL PUBLICATION STATUS: ' . $publicationStatus
+                );
+
+                /* SAVE QUESTION */
+
                 $connection->beginTransaction();
 
                 $insert = $connection->prepare(
-                    'INSERT INTO questions
+                    "INSERT INTO questions
                     (
                         user_id,
                         question_title,
@@ -230,27 +327,36 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                         publication_status,
                         created_at
                     )
-                    VALUES (?, ?, ?, ?, ?, ?, NOW())'
+                    VALUES
+                    (
+                        :user_id,
+                        :question_title,
+                        :question_description,
+                        :category,
+                        :status,
+                        :publication_status,
+                        NOW()
+                    )"
                 );
 
-                $publicationStatus = moderationPublicationStatus($moderation);
-
                 $insert->execute([
-                    $userId,
-                    $old['title'],
-                    $old['body'],
-                    $selectedCategory,
-                    'Pending',
-                    $publicationStatus
+                    ':user_id' => $userId,
+                    ':question_title' => $old['title'],
+                    ':question_description' => $old['body'],
+                    ':category' => $selectedCategory,
+                    ':status' => 'Pending',
+                    ':publication_status' => $publicationStatus,
                 ]);
 
                 $questionId = (int)$connection->lastInsertId();
 
                 if ($insert->rowCount() !== 1 || $questionId <= 0) {
                     throw new RuntimeException(
-                        'Question insert did not complete.'
+                        'Question could not be inserted.'
                     );
                 }
+
+                /* RECORD AI MODERATION EVENT */
 
                 recordModerationEvent(
                     $connection,
@@ -260,6 +366,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     $publicationStatus,
                     $moderation
                 );
+
+                /* RECORD COLLEGE VALIDATION */
+
                 recordCollegeValidationResult(
                     $connection,
                     'question',
@@ -267,13 +376,17 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     $validation
                 );
 
+                /* COMMIT TRANSACTION */
+
                 $connection->commit();
+
+                /* SUCCESS MESSAGE */
 
                 set_flash(
                     'success',
                     $publicationStatus === 'APPROVED'
                         ? 'Your question has been published successfully!'
-                        : 'Your question has been forwarded to the administrator for review.'
+                        : 'Your question has been submitted and forwarded to the administrator for review.'
                 );
 
                 redirect('question-history.php');
@@ -281,34 +394,62 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
         } catch (Throwable $exception) {
 
-            if ($connection->inTransaction()) {
+            /* ROLLBACK */
+
+            if (
+                isset($connection) &&
+                $connection instanceof PDO &&
+                $connection->inTransaction()
+            ) {
                 $connection->rollBack();
             }
 
-            $privateText = array_values(array_filter(
-                [$old['title'], $old['body']],
-                static fn($value) => $value !== ''
-            ));
-            $safeError = str_replace(
-                $privateText,
+            /* SAFE ERROR LOGGING */
+
+            $privateValues = array_values(array_filter([
+                $old['title'],
+                $old['body'],
+            ], static fn($value) => $value !== ''));
+
+            $safeMessage = str_replace(
+                $privateValues,
                 '[content redacted]',
                 $exception->getMessage()
             );
-            $safeError = preg_replace('/[\r\n\t]+/', ' ', $safeError) ?? '';
+
+            $safeMessage = preg_replace(
+                '/[\r\n\t]+/',
+                ' ',
+                $safeMessage
+            ) ?? '';
 
             error_log(
-                'Question submission failed: ' . substr($safeError, 0, 1000)
+                'ASK QUESTION SUBMISSION ERROR: ' .
+                substr($safeMessage, 0, 1000)
             );
 
-            $errors[] = $exception instanceof InvalidArgumentException
-                ? 'This form was already submitted or has expired. Refresh the page and try again.'
-                : 'The question could not be saved. Please try again later.';
+            if ($exception instanceof InvalidArgumentException) {
+
+                $errors[] =
+                    'Your form has expired or was already submitted. Please refresh the page and try again.';
+
+            } else {
+
+                $errors[] =
+                    'Something went wrong while submitting your question. Please try again later.';
+            }
         }
     }
 }
 
 /* =====================================
-   GET FLASH MESSAGES
+   GENERATE FORM TOKEN
+===================================== */
+
+$moderationToken = moderationSubmissionToken('question', 0);
+
+/* =====================================
+   FLASH MESSAGES
 ===================================== */
 
 $successMessage = $_SESSION['flash']['success'] ?? '';
@@ -317,334 +458,262 @@ $errorMessage = $_SESSION['flash']['error'] ?? '';
 unset($_SESSION['flash']['success']);
 unset($_SESSION['flash']['error']);
 
+/* =====================================
+   LOAD HEADER
+===================================== */
+
+error_log('ASK QUESTION DEBUG: Before header');
+
 require __DIR__ . '/includes/header.php';
 
+error_log('ASK QUESTION DEBUG: Header loaded');
 ?>
 
-<link rel="stylesheet" href="assets/css/ask-question.css">
+<main id="ask-question-page" class="ask-question-page">
 
-<main class="cc-ask-page">
+    <div class="ask-question-heading">
+        <h1>Ask a Question</h1>
+        <p>
+            Have a doubt or need help? Share your question with the AITAM
+            community and get answers from fellow students.
+        </p>
+    </div>
 
-    <header class="cc-ask-hero">
+    <div class="ask-question-layout">
 
-        <div>
-            <span class="cc-eyebrow">COLLEGE CONNECT COMMUNITY</span>
+        <section class="ask-question-card">
 
-            <h1>Ask a question</h1>
+            <h2 class="ask-question-form-title">
+                Write your question
+            </h2>
 
-            <p>
-                Share your doubt with students, alumni and faculty.
-                Add enough detail so the community can help.
+            <p class="ask-question-form-subtitle">
+                Provide a clear title, select the correct category, and
+                explain your question in detail.
             </p>
-        </div>
-
-        <div class="cc-hero-mark" aria-hidden="true">?</div>
-
-    </header>
-
-    <div class="cc-ask-layout">
-
-        <section class="cc-ask-main">
 
             <?php if ($successMessage !== ''): ?>
-
-                <div class="cc-alert <?= str_starts_with($successMessage, 'Your question has been published') ? 'cc-published-notice' : 'cc-review-notice' ?>" role="status">
+                <div class="aq-success-box" role="status">
                     <?= e($successMessage) ?>
                 </div>
-
             <?php endif; ?>
 
             <?php if ($errorMessage !== ''): ?>
-
-                <div class="cc-alert" role="alert">
+                <div class="aq-error-box" role="alert">
                     <?= e($errorMessage) ?>
                 </div>
-
             <?php endif; ?>
 
-            <?php if ($errors): ?>
-
-                <div class="cc-alert" role="alert">
-
-                    <strong>We couldn't submit your question.</strong>
+            <?php if ($errors !== []): ?>
+                <div class="aq-error-box" role="alert">
+                    <strong>Please correct the following:</strong>
 
                     <ul>
-
                         <?php foreach ($errors as $error): ?>
-
                             <li><?= e($error) ?></li>
-
                         <?php endforeach; ?>
-
                     </ul>
-
                 </div>
-
             <?php endif; ?>
 
             <form
                 id="askQuestionForm"
-                class="cc-ask-card"
-                method="post"
-                action="ask-question.php"
-                novalidate
+                method="POST"
+                action=""
+                autocomplete="off"
             >
 
                 <?= csrf_field() ?>
+
                 <input
                     type="hidden"
                     name="submission_token"
-                    value="<?= e(moderationSubmissionToken('question')) ?>"
+                    value="<?= e($moderationToken) ?>"
                 >
 
-                <div class="cc-card-heading">
+                <div class="aq-field">
 
-                    <div>
+                    <div class="aq-label-row">
+                        <label class="aq-label" for="questionTitle">
+                            Question Title <span class="aq-required">*</span>
+                        </label>
 
-                        <span class="cc-step-label">QUESTION DETAILS</span>
-
-                        <h2>What would you like to know?</h2>
-
-                        <p>
-                            Use a clear title and explain the problem
-                            in your own words.
-                        </p>
-
+                        <span class="aq-counter" id="titleCounter">
+                            <?= $textLength($old['title']) ?>/220
+                        </span>
                     </div>
 
-                </div>
-
-                <!-- QUESTION TITLE -->
-
-                <div class="cc-field">
-
-                    <label for="questionTitle">
-                        Question title <b>*</b>
-                    </label>
-
                     <input
+                        type="text"
                         id="questionTitle"
                         name="title"
-                        type="text"
-                        minlength="10"
+                        class="aq-input"
+                        placeholder="Enter a clear title for your question"
+                        minlength="15"
                         maxlength="220"
                         value="<?= e($old['title']) ?>"
-                        placeholder="e.g. How can I prepare for the campus placement coding round?"
                         required
                     >
 
-                    <div class="cc-meta">
-
-                        <span>Make it clear and specific.</span>
-
-                        <span id="titleCounter">0/220</span>
-
-                    </div>
+                    <small class="aq-help">
+                        Write a short and meaningful title that clearly
+                        explains what you want to know. Minimum 15 characters.
+                    </small>
 
                 </div>
 
-                <!-- QUESTION CATEGORY -->
+                <div class="aq-field">
 
-                <div class="cc-field">
-
-                    <label for="questionCategory">
-                        Category <b>*</b>
-                    </label>
+                    <div class="aq-label-row">
+                        <label class="aq-label" for="questionCategory">
+                            Category <span class="aq-required">*</span>
+                        </label>
+                    </div>
 
                     <select
                         id="questionCategory"
                         name="category_id"
+                        class="aq-select"
                         required
                     >
 
                         <option value="">
-                            Choose the most relevant category
+                            Select a question category
                         </option>
 
                         <?php foreach ($categories as $category): ?>
-
                             <option
                                 value="<?= e($category) ?>"
-                                <?= $category === $old['category_id'] ? 'selected' : '' ?>
+                                <?= $old['category_id'] === $category ? 'selected' : '' ?>
                             >
                                 <?= e($category) ?>
                             </option>
-
                         <?php endforeach; ?>
 
                     </select>
 
+                    <div class="aq-category-note">
+                        <strong>Choose the appropriate category:</strong>
+                        Admissions for admission-related queries, Academics
+                        for courses and exams, Placements for career and
+                        placement queries, and Campus Life for campus
+                        facilities and student activities.
+                    </div>
+
                 </div>
 
-                <!-- QUESTION DESCRIPTION -->
+                <div class="aq-field">
 
-                <div class="cc-field">
-
-                    <div class="cc-label-row">
-
-                        <label for="questionBody">
-                            Question details <b>*</b>
+                    <div class="aq-label-row">
+                        <label class="aq-label" for="questionBody">
+                            Question Details <span class="aq-required">*</span>
                         </label>
 
-                        <small>Be respectful · Add context</small>
-
+                        <span class="aq-counter" id="bodyCounter">
+                            <?= $textLength($old['body']) ?>/10,000
+                        </span>
                     </div>
 
-                    <div class="cc-editor">
+                    <textarea
+                        id="questionBody"
+                        name="body"
+                        class="aq-textarea"
+                        placeholder="Explain your question clearly. Include the necessary details so other students can understand and answer it."
+                        minlength="30"
+                        maxlength="10000"
+                        required
+                    ><?= e($old['body']) ?></textarea>
 
-                        <div class="cc-editor-tips">
-
-                            <span>Describe the problem</span>
-
-                            <span>Add what you tried</span>
-
-                            <span>Include relevant details</span>
-
-                        </div>
-
-                        <textarea
-                            id="questionBody"
-                            name="body"
-                            rows="10"
-                            minlength="15"
-                            maxlength="10000"
-                            placeholder="Explain your question in detail...
-
-What are you trying to understand?
-What have you tried so far?
-Which subject, technology, department, or process is involved?"
-                            required
-                        ><?= e($old['body']) ?></textarea>
-
-                        <div class="cc-meta cc-editor-meta">
-
-                            <span>
-                                Do not include passwords, OTPs,
-                                or private personal information.
-                            </span>
-
-                            <span id="bodyCounter">0/10,000</span>
-
-                        </div>
-
-                    </div>
+                    <small class="aq-help">
+                        Provide enough information to help other students
+                        understand your question. Minimum 30 characters.
+                    </small>
 
                 </div>
 
-                <!-- FORM ACTIONS -->
+                <div class="aq-category-note">
+                    <strong>AI moderation:</strong>
+                    After submission, your question is checked for college
+                    relevance, category matching, duplicate content, and
+                    inappropriate content. Questions requiring additional
+                    review are forwarded to the administrator.
+                </div>
 
-                <div class="cc-form-actions">
+                <div class="aq-form-actions">
 
-                    <a href="question-history.php">Cancel</a>
+                    <a
+                        href="question-history.php"
+                        class="aq-button aq-button-cancel"
+                    >
+                        Cancel
+                    </a>
 
                     <button
                         type="submit"
                         id="submitQuestionButton"
+                        class="aq-button aq-button-submit"
                     >
-
-                        <span>Submit question</span>
-
-                        <span>↗</span>
-
+                        Submit Question
                     </button>
 
                 </div>
-
-                <p class="cc-submit-note">
-                    Safe and relevant questions are published automatically.
-                    Uncertain or flagged questions are sent to an administrator for review.
-                </p>
 
             </form>
 
         </section>
 
-        <!-- SIDEBAR -->
+        <aside class="aq-sidebar">
 
-        <aside class="cc-ask-sidebar">
+            <section class="ask-question-sidebar-card">
 
-            <article class="cc-side-card">
+                <h3 class="aq-sidebar-title">
+                    How to Ask a Great Question
+                </h3>
 
-                <div class="cc-side-icon">✦</div>
+                <ul class="aq-tips-list">
+                    <li>Use a clear and specific title.</li>
+                    <li>Select the correct category.</li>
+                    <li>Explain your doubt in detail.</li>
+                    <li>Include relevant information.</li>
+                    <li>Check your question before submitting.</li>
+                </ul>
 
-                <h3>How to ask a great question</h3>
+            </section>
 
-                <ol>
+            <section class="ask-question-sidebar-card">
 
-                    <li>
+                <div class="aq-ai-info">
 
-                        <b>01</b>
+                    <div class="aq-ai-icon">
+                        &#10022;
+                    </div>
 
-                        <div>
+                    <div>
+                        <strong>AI Moderation</strong>
 
-                            <strong>Use a specific title</strong>
+                        <p>
+                            Your question is checked by AI to help maintain
+                            a relevant, safe, and useful student community.
+                        </p>
+                    </div>
 
-                            <small>Summarize your exact doubt.</small>
+                </div>
 
-                        </div>
+            </section>
 
-                    </li>
+            <section class="ask-question-sidebar-card">
 
-                    <li>
+                <h3 class="aq-sidebar-title">
+                    Need Help?
+                </h3>
 
-                        <b>02</b>
-
-                        <div>
-
-                            <strong>Provide context</strong>
-
-                            <small>Include the subject or situation.</small>
-
-                        </div>
-
-                    </li>
-
-                    <li>
-
-                        <b>03</b>
-
-                        <div>
-
-                            <strong>Show your effort</strong>
-
-                            <small>Mention what you already tried.</small>
-
-                        </div>
-
-                    </li>
-
-                    <li>
-
-                        <b>04</b>
-
-                        <div>
-
-                            <strong>Keep it respectful</strong>
-
-                            <small>Help everyone contribute.</small>
-
-                        </div>
-
-                    </li>
-
-                </ol>
-
-            </article>
-
-            <article class="cc-side-card cc-help-card">
-
-                <strong>Need help?</strong>
-
-                <p>
-                    Browse existing discussions.
-                    Someone may already have answered your question.
+                <p class="aq-sidebar-card-text">
+                    Make sure your question belongs to one of the available
+                    categories. Write clearly so other students can
+                    understand your doubt and provide useful answers.
                 </p>
 
-                <a href="question-history.php">
-                    Explore questions →
-                </a>
-
-            </article>
+            </section>
 
         </aside>
 
@@ -652,6 +721,45 @@ Which subject, technology, department, or process is involved?"
 
 </main>
 
-<script src="assets/js/ask-question.js" defer></script>
+<script>
+document.addEventListener('DOMContentLoaded', function () {
 
-<?php require __DIR__ . '/includes/footer.php'; ?>
+    const titleInput = document.getElementById('questionTitle');
+    const bodyInput = document.getElementById('questionBody');
+
+    const titleCounter = document.getElementById('titleCounter');
+    const bodyCounter = document.getElementById('bodyCounter');
+
+    const form = document.getElementById('askQuestionForm');
+    const submitButton = document.getElementById('submitQuestionButton');
+
+    function updateCounter(input, counter, maximum) {
+        const currentLength = input.value.length;
+
+        counter.textContent =
+            currentLength.toLocaleString() +
+            '/' +
+            maximum.toLocaleString();
+    }
+
+    titleInput.addEventListener('input', function () {
+        updateCounter(titleInput, titleCounter, 220);
+    });
+
+    bodyInput.addEventListener('input', function () {
+        updateCounter(bodyInput, bodyCounter, 10000);
+    });
+
+    updateCounter(titleInput, titleCounter, 220);
+    updateCounter(bodyInput, bodyCounter, 10000);
+
+    form.addEventListener('submit', function () {
+        submitButton.disabled = true;
+        submitButton.textContent = 'Submitting...';
+    });
+
+});
+</script>
+
+</body>
+</html>

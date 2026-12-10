@@ -41,6 +41,7 @@ $sql = "
         GROUP BY user_id
     ) q ON q.user_id = u.user_id
 
+
     LEFT JOIN (
         SELECT
             a.user_id,
@@ -48,10 +49,11 @@ $sql = "
         FROM answers a
         INNER JOIN questions q
             ON q.id = a.question_id
-           AND q.publication_status = 'APPROVED'
-        WHERE a.publication_status = 'APPROVED'
+        AND q.publication_status = 'APPROVED'
+        WHERE a.status = 'Published'
         GROUP BY a.user_id
     ) a ON a.user_id = u.user_id
+
 
     WHERE u.status = 'active'
       AND u.role IN ('student', 'faculty', 'alumni', 'fresher')
