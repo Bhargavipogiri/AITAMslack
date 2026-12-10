@@ -64,6 +64,7 @@ if ($currentUserId === false || $currentUserId === null) {
                 validation.category AS validation_category,
                 validation.api_status AS validation_api_status,
 
+<<<<<<< HEAD
                 COALESCE(
                     current_review.publication_status,
                     'PENDING'
@@ -75,6 +76,26 @@ if ($currentUserId === false || $currentUserId === null) {
                 ) AS user_name
 
             FROM questions q
+=======
+        LEFT JOIN moderation_events current_review
+            ON current_review.id = (
+                SELECT MAX(me.id)
+                FROM moderation_events me
+                WHERE me.content_type = 'question'
+                  AND me.content_id = q.id
+            )
+        LEFT JOIN qa_validation_results validation
+            ON validation.id = (
+                SELECT MAX(qvr.id)
+                FROM qa_validation_results qvr
+                WHERE qvr.content_type = 'question'
+                  AND qvr.content_id = q.id
+            )
+
+        WHERE
+            current_review.publication_status = 'APPROVED'
+            OR q.user_id = :current_user_id
+>>>>>>> c6b1dfa2c9c2ce43f2ebd6c708cc3b1d260ab4cd
 
             LEFT JOIN users u
                 ON u.user_id = q.user_id
@@ -854,6 +875,7 @@ body[data-theme="dark"] .question-card {
                             <a
                                 href="answer.php?question_id=<?= urlencode((string)$question['id']) ?>"
                                 class="answer-btn"
+                                aria-label="Answer: <?= e($question['question_title']) ?>"
                             >
                                 Answer →
                             </a>

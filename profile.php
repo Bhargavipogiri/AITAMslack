@@ -146,11 +146,7 @@ try {
         "SELECT
             a.id,
             a.answer_text,
-            CASE a.status
-                WHEN 'Published' THEN 'APPROVED'
-                WHEN 'Pending' THEN 'PENDING'
-                ELSE 'REJECTED'
-            END AS publication_status,
+            a.publication_status,
             a.created_at,
             q.id AS question_id,
             q.question_title,
@@ -187,11 +183,7 @@ try {
             "SELECT
                 a.id,
                 a.answer_text,
-                CASE a.status
-                    WHEN 'Published' THEN 'APPROVED'
-                    WHEN 'Pending' THEN 'PENDING'
-                    ELSE 'REJECTED'
-                END AS publication_status,
+                a.publication_status,
                 a.created_at,
                 q.id AS question_id,
                 q.title AS question_title,

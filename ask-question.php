@@ -133,8 +133,11 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 );
             }
 
+<<<<<<< HEAD
             /* COLLEGE CONTENT VALIDATION */
 
+=======
+>>>>>>> c6b1dfa2c9c2ce43f2ebd6c708cc3b1d260ab4cd
             $validation = validateCollegeContent(
                 $connection,
                 $userId,
