@@ -145,11 +145,7 @@ try {
         "SELECT
             a.id,
             a.answer_text,
-<<<<<<< HEAD
             COALESCE(a.publication_status, 'PENDING') AS publication_status,
-=======
-            a.publication_status,
->>>>>>> fabe5c5a47e745cc5f60878753cd1cba43d57e87
             a.created_at,
             q.id AS question_id,
             q.question_title,
@@ -181,55 +177,7 @@ try {
     }
 
 } catch (PDOException $exception) {
-<<<<<<< HEAD
     error_log('Profile answer history unavailable: ' . $exception->getMessage());
-=======
-    try {
-        $answersStmt = $pdo->prepare(
-            "SELECT
-                a.id,
-                a.answer_text,
-                a.publication_status,
-                a.created_at,
-                q.id AS question_id,
-                q.title AS question_title,
-                q.body AS question_description,
-                c.name AS category
-             FROM answers a
-             INNER JOIN questions q ON q.id = a.question_id
-             LEFT JOIN categories c ON c.id = q.category_id
-             WHERE a.user_id = :user_id
-             ORDER BY a.created_at DESC"
-        );
-
-        $answersStmt->execute([':user_id' => $userId]);
-
-        foreach ($answersStmt->fetchAll(PDO::FETCH_ASSOC) as $answer) {
-            $defaultQuestions[] = [
-                'id' => 'answer-' . (int)$answer['id'],
-                'type' => 'answer',
-                'title' => (string)($answer['question_title'] ?? ''),
-                'description' => (string)($answer['question_description'] ?? ''),
-                'answer' => (string)($answer['answer_text'] ?? ''),
-                'category' => (string)($answer['category'] ?? ''),
-                'publication_status' => strtoupper(
-                    (string)($answer['publication_status'] ?? 'PENDING')
-                ),
-                'likes' => 0,
-                'replies' => 0,
-                'date' => $formatActivityDate($answer['created_at'] ?? null),
-            ];
-        }
-
-    } catch (PDOException $fallbackException) {
-        error_log(
-            'Profile answer history unavailable: '
-            . $exception->getMessage()
-            . ' | Alternate schema: '
-            . $fallbackException->getMessage()
-        );
-    }
->>>>>>> fabe5c5a47e745cc5f60878753cd1cba43d57e87
 }
 
 /* =====================================

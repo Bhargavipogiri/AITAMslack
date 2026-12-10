@@ -73,41 +73,44 @@ $buildPageUrl = static function (int $targetPage) use ($searchTerm, $selectedCat
    FETCH PUBLIC QUESTIONS WITH PAGINATION
 ===================================== */
 
-<<<<<<< HEAD
 try {
-    // 1. Overall public approved question count
-    $publicQuestionCount = (int) db()
+    $connection = db();
+    $publicQuestionCount = (int) $connection
         ->query("SELECT COUNT(*) FROM questions WHERE publication_status = 'APPROVED'")
         ->fetchColumn();
 
-    // 2. Build WHERE clause for active search/category filters
     $whereClauses = ["q.publication_status = 'APPROVED'"];
+    $queryParams = [];
+    $currentUserId = filter_var(
+        $_SESSION['user_id'] ?? null,
+        FILTER_VALIDATE_INT,
+        ['options' => ['min_range' => 1]]
+    );
+
+    if ($currentUserId !== false && $currentUserId !== null) {
+        $whereClauses = [
+            "(q.publication_status = 'APPROVED' OR q.user_id = :current_user_id)"
+        ];
+        $queryParams['current_user_id'] = $currentUserId;
+    }
 
     if ($searchTerm !== '') {
-        $whereClauses[] = "(q.question_title LIKE :search_title OR q.question_description LIKE :search_description)";
+        $whereClauses[] = '(q.question_title LIKE :search_title OR q.question_description LIKE :search_description)';
+        $searchPattern = '%' . $searchTerm . '%';
+        $queryParams['search_title'] = $searchPattern;
+        $queryParams['search_description'] = $searchPattern;
     }
 
     if ($selectedCategory !== '') {
         $whereClauses[] = "q.category = :category";
+        $queryParams['category'] = $selectedCategory;
     }
 
     $whereSql = implode(' AND ', $whereClauses);
 
-    // 3. Count matching questions for pagination calculation
     $filteredCountSql = "SELECT COUNT(*) FROM questions q WHERE {$whereSql}";
-    $filteredCountStmt = db()->prepare($filteredCountSql);
-
-    if ($searchTerm !== '') {
-        $searchPattern = '%' . $searchTerm . '%';
-        $filteredCountStmt->bindValue(':search_title', $searchPattern, PDO::PARAM_STR);
-        $filteredCountStmt->bindValue(':search_description', $searchPattern, PDO::PARAM_STR);
-    }
-
-    if ($selectedCategory !== '') {
-        $filteredCountStmt->bindValue(':category', $selectedCategory, PDO::PARAM_STR);
-    }
-
-    $filteredCountStmt->execute();
+    $filteredCountStmt = $connection->prepare($filteredCountSql);
+    $filteredCountStmt->execute($queryParams);
     $filteredQuestionCount = (int) $filteredCountStmt->fetchColumn();
 
     $totalPages = max(1, (int) ceil($filteredQuestionCount / $perPage));
@@ -116,7 +119,6 @@ try {
     }
     $offset = ($pageNumber - 1) * $perPage;
 
-    // 4. Fetch current page of 10 questions
     $sql = "
         SELECT
             q.id,
@@ -141,105 +143,10 @@ try {
             q.id DESC
         LIMIT :limit OFFSET :offset
     ";
-=======
-if ($currentUserId === false || $currentUserId === null) {
-
-    $databaseError = 'Unable to identify your account. Please log in again.';
-
-} else {
-
-    try {
-
-        $sql = "
-            SELECT
-                q.id,
-                q.user_id,
-                q.question_title,
-                q.question_description,
-                q.category,
-                q.status,
-                q.created_at,
-
-                validation.result_code AS validation_result,
-                validation.reason AS validation_reason,
-                validation.category AS validation_category,
-                validation.api_status AS validation_api_status,
-
-<<<<<<< HEAD
-                COALESCE(
-                    current_review.publication_status,
-                    'PENDING'
-                ) AS publication_status,
-
-                COALESCE(
-                    NULLIF(u.full_name, ''),
-                    CONCAT('User #', q.user_id)
-                ) AS user_name
-
-            FROM questions q
-=======
-        LEFT JOIN moderation_events current_review
-            ON current_review.id = (
-                SELECT MAX(me.id)
-                FROM moderation_events me
-                WHERE me.content_type = 'question'
-                  AND me.content_id = q.id
-            )
-        LEFT JOIN qa_validation_results validation
-            ON validation.id = (
-                SELECT MAX(qvr.id)
-                FROM qa_validation_results qvr
-                WHERE qvr.content_type = 'question'
-                  AND qvr.content_id = q.id
-            )
-
-        WHERE
-            current_review.publication_status = 'APPROVED'
-            OR q.user_id = :current_user_id
->>>>>>> c6b1dfa2c9c2ce43f2ebd6c708cc3b1d260ab4cd
-
-            LEFT JOIN users u
-                ON u.user_id = q.user_id
->>>>>>> fabe5c5a47e745cc5f60878753cd1cba43d57e87
-
-            LEFT JOIN moderation_events current_review
-                ON current_review.id = (
-                    SELECT MAX(me.id)
-                    FROM moderation_events me
-                    WHERE me.content_type = 'question'
-                      AND me.content_id = q.id
-                )
-
-            LEFT JOIN qa_validation_results validation
-                ON validation.id = (
-                    SELECT MAX(qvr.id)
-                    FROM qa_validation_results qvr
-                    WHERE qvr.content_type = 'question'
-                      AND qvr.content_id = q.id
-                )
-
-            WHERE
-                current_review.publication_status = 'APPROVED'
-                OR q.user_id = :current_user_id
-
-            ORDER BY
-                q.created_at DESC,
-                q.id DESC
-        ";
-
-        $stmt = db()->prepare($sql);
-
-<<<<<<< HEAD
-    if ($searchTerm !== '') {
-        $searchPattern = '%' . $searchTerm . '%';
-        $stmt->bindValue(':search_title', $searchPattern, PDO::PARAM_STR);
-        $stmt->bindValue(':search_description', $searchPattern, PDO::PARAM_STR);
+    $stmt = $connection->prepare($sql);
+    foreach ($queryParams as $paramName => $paramValue) {
+        $stmt->bindValue(':' . $paramName, $paramValue);
     }
-
-    if ($selectedCategory !== '') {
-        $stmt->bindValue(':category', $selectedCategory, PDO::PARAM_STR);
-    }
-
     $stmt->bindValue(':limit', $perPage, PDO::PARAM_INT);
     $stmt->bindValue(':offset', $offset, PDO::PARAM_INT);
     $stmt->execute();
@@ -249,60 +156,12 @@ if ($currentUserId === false || $currentUserId === null) {
 } catch (PDOException $error) {
     error_log('Question History Error: ' . $error->getMessage());
     $databaseError = 'Unable to load questions. Please try again later.';
-=======
-        $stmt->bindValue(
-            ':current_user_id',
-            $currentUserId,
-            PDO::PARAM_INT
-        );
-
-        $stmt->execute();
-
-        $questions = $stmt->fetchAll(PDO::FETCH_ASSOC);
-
-        /* =====================================
-           COUNT PUBLIC QUESTIONS
-        ===================================== */
-
-        $countSql = "
-            SELECT COUNT(*)
-            FROM questions q
-
-            INNER JOIN moderation_events current_review
-                ON current_review.id = (
-                    SELECT MAX(me.id)
-                    FROM moderation_events me
-                    WHERE me.content_type = 'question'
-                      AND me.content_id = q.id
-                )
-
-            WHERE current_review.publication_status = 'APPROVED'
-        ";
-
-        $countStmt = db()->query($countSql);
-
-        $publicQuestionCount = (int) $countStmt->fetchColumn();
-
-    } catch (PDOException $error) {
-
-        error_log(
-            'Question History Error: ' . $error->getMessage()
-        );
-
-        $databaseError =
-            'Unable to load questions. Please try again later.';
-    }
->>>>>>> fabe5c5a47e745cc5f60878753cd1cba43d57e87
 }
 
 $rangeStart = $filteredQuestionCount > 0 ? (($pageNumber - 1) * $perPage) + 1 : 0;
 $rangeEnd = min($filteredQuestionCount, $pageNumber * $perPage);
 
 ?>
-<<<<<<< HEAD
-=======
-
->>>>>>> fabe5c5a47e745cc5f60878753cd1cba43d57e87
 <!DOCTYPE html>
 <html lang="en">
 
@@ -630,39 +489,12 @@ body[data-theme="dark"] .question-card {
     color: #383d41;
 }
 
-<<<<<<< HEAD
-.status:not(.pending):not(.answered):not(.closed) {
-=======
 .status:not(.pending):not(.pending-review):not(.answered):not(.closed):not(.rejected-review) {
->>>>>>> fabe5c5a47e745cc5f60878753cd1cba43d57e87
     background: var(--history-soft);
     color: var(--history-text);
     border: 1px solid var(--history-border);
 }
 
-<<<<<<< HEAD
-=======
-/* =====================================
-   VALIDATION RESULT
-===================================== */
-
-.validation-result {
-    margin-top: 16px;
-    padding: 12px 14px;
-    border: 1px solid var(--history-border);
-    border-radius: 9px;
-    background: var(--history-soft);
-    color: var(--history-text);
-    font-size: 13px;
-    line-height: 1.6;
-    overflow-wrap: anywhere;
-}
-
-.validation-result strong {
-    display: block;
-}
-
->>>>>>> fabe5c5a47e745cc5f60878753cd1cba43d57e87
 /* =====================================
    ANSWER BUTTON
 ===================================== */
@@ -937,7 +769,6 @@ body[data-theme="dark"] .page-btn.active {
         </div>
     <?php endif; ?>
 
-<<<<<<< HEAD
     <!-- TOTAL & PAGE RANGE -->
     <div class="history-meta-bar">
         <div class="history-count">
@@ -949,12 +780,6 @@ body[data-theme="dark"] .page-btn.active {
                 (Page <?= e((string)$pageNumber) ?> of <?= e((string)$totalPages) ?>)
             </div>
         <?php endif; ?>
-=======
-    <!-- TOTAL QUESTIONS -->
-
-    <div class="history-count">
-        Public Questions: <?= e((string)$publicQuestionCount) ?>
->>>>>>> fabe5c5a47e745cc5f60878753cd1cba43d57e87
     </div>
 
     <form class="question-filters" method="get" action="question-history.php" role="search">
@@ -989,27 +814,14 @@ body[data-theme="dark"] .page-btn.active {
     </form>
 
     <!-- QUESTION LIST -->
-<<<<<<< HEAD
     <section class="question-list" id="question-list">
-=======
-
-    <section class="question-list">
->>>>>>> fabe5c5a47e745cc5f60878753cd1cba43d57e87
 
         <?php if (!empty($questions)): ?>
 
             <?php foreach ($questions as $question): ?>
 
                 <?php
-<<<<<<< HEAD
                 $publicationStatus = strtoupper((string)($question['publication_status'] ?? ''));
-=======
-
-                $publicationStatus = strtoupper(
-                    (string)($question['publication_status'] ?? '')
-                );
-
->>>>>>> fabe5c5a47e745cc5f60878753cd1cba43d57e87
                 $isPublished = $publicationStatus === 'APPROVED';
 
                 $isPendingReview = $publicationStatus === 'PENDING';
@@ -1068,11 +880,7 @@ body[data-theme="dark"] .page-btn.active {
                     <!-- QUESTION DESCRIPTION -->
 
                     <p class="question-description">
-<<<<<<< HEAD
                         <?= nl2br(e((string)$question['question_description'])) ?>
-=======
-                        <?= nl2br(e($question['question_description'])) ?>
->>>>>>> fabe5c5a47e745cc5f60878753cd1cba43d57e87
                     </p>
 
                     <!-- QUESTION DETAILS -->
@@ -1087,47 +895,6 @@ body[data-theme="dark"] .page-btn.active {
                         </span>
                     </div>
 
-<<<<<<< HEAD
-=======
-                    <!-- AI VALIDATION DETAILS -->
-
-                    <?php if (!empty($question['validation_result'])): ?>
-
-                        <div class="validation-result" role="status">
-
-                            <?php if (
-                                $isPublished &&
-                                $question['validation_result'] === 'REVIEW_REQUIRED' &&
-                                $question['validation_api_status'] !== 'ok'
-                            ): ?>
-
-                                <strong>
-                                    Topic validation unavailable ·
-                                    <?= e($question['validation_category']) ?>
-                                </strong>
-
-                                This question was published after its selected
-                                topic and existing moderation checks passed.
-                                Answers are open.
-
-                            <?php else: ?>
-
-                                <strong>
-                                    Validation:
-                                    <?= e($question['validation_result']) ?>
-                                    ·
-                                    <?= e($question['validation_category']) ?>
-                                </strong>
-
-                                <?= e($question['validation_reason']) ?>
-
-                            <?php endif; ?>
-
-                        </div>
-
-                    <?php endif; ?>
-
->>>>>>> fabe5c5a47e745cc5f60878753cd1cba43d57e87
                     <!-- ANSWER BUTTON -->
 
                     <div class="question-actions">
@@ -1159,22 +926,9 @@ body[data-theme="dark"] .page-btn.active {
 
         <?php else: ?>
 
-<<<<<<< HEAD
             <div class="empty-state" id="question-empty-state">
                 <h3>No matching questions found</h3>
                 <p>Try a different keyword or category.</p>
-=======
-            <!-- EMPTY STATE -->
-
-            <div class="empty-state">
-
-                <h3>No Questions Found</h3>
-
-                <p>
-                    No public questions or personal submissions were found.
-                </p>
-
->>>>>>> fabe5c5a47e745cc5f60878753cd1cba43d57e87
             </div>
 
         <?php endif; ?>
