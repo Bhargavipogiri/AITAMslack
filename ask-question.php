@@ -1,4 +1,3 @@
-
 <?php
 require_once __DIR__ . '/includes/bootstrap.php';
 
@@ -37,8 +36,7 @@ error_log('ASK QUESTION DEBUG: AI helpers loaded');
 ===================================== */
 
 $pageTitle = 'Ask a question';
-
-$pageStylesheet = '/AITAMslack/assets/css/ask-question.css';
+$pageStylesheet = './assets/css/ask-question.css';
 
 $errors = [];
 
@@ -133,70 +131,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 );
             }
 
-<<<<<<< HEAD
-
-            $moderation = groqRateLimitAllowed($userId, 'question')
-                ? moderateQuestion(
-                    $old['title'],
-                    $old['body']
-                )
-                : groqModerationFailure('question', 'rate_limited');
-=======
->>>>>>> fabe5c5a47e745cc5f60878753cd1cba43d57e87
-
             /* COLLEGE CONTENT VALIDATION */
 
-<<<<<<< HEAD
-            
-            $publicationStatus = moderationPublicationStatus($moderation);
-            error_log('========== QUESTION AI DEBUG ==========');
-            error_log('AI OK: ' . var_export($moderation['ok'] ?? null, true));
-            error_log('API STATUS: ' . ($moderation['api_status'] ?? 'missing'));
-            error_log('AI MODEL: ' . ($moderation['model'] ?? 'missing'));
-            error_log('AI DECISION: ' . ($moderation['moderation']['decision'] ?? 'missing'));
-            error_log('AI REASON: ' . ($moderation['moderation']['reason'] ?? 'missing'));
-            error_log('AI CONFIDENCE: ' . var_export($moderation['moderation']['confidence'] ?? null, true));
-            error_log('COLLEGE RELATED: ' . var_export($moderation['moderation']['is_college_related'] ?? null, true));
-            error_log('MEANINGFUL: ' . var_export($moderation['moderation']['is_meaningful'] ?? null, true));
-            error_log('DUPLICATE: ' . var_export($moderation['moderation']['is_duplicate'] ?? null, true));
-            error_log('VULGAR: ' . var_export($moderation['moderation']['is_vulgar'] ?? null, true));
-            error_log('ABUSIVE: ' . var_export($moderation['moderation']['is_abusive'] ?? null, true));
-            error_log('SPAM: ' . var_export($moderation['moderation']['is_spam'] ?? null, true));
-            error_log('FINAL PUBLICATION STATUS: ' . $publicationStatus);
-            error_log('======================================');
-
-            $insert = $connection->prepare(
-                'INSERT INTO questions
-                (
-                    user_id,
-                    question_title,
-                    question_description,
-                    category,
-                    status,
-                    created_at
-                )
-                VALUES (?, ?, ?, ?, ?, NOW())'
-            );
-
-            $insert->execute([
-                $userId,
-                $old['title'],
-                $old['body'],
-                $selectedCategory,
-                'Pending'
-            ]);
-
-
-            $questionId = (int)$connection->lastInsertId();
-
-            if ($insert->rowCount() !== 1 || $questionId <= 0) {
-                throw new RuntimeException(
-                    'Question insert did not complete.'
-                );
-            }
-
-=======
->>>>>>> fabe5c5a47e745cc5f60878753cd1cba43d57e87
             $validation = validateCollegeContent(
                 $connection,
                 $userId,
@@ -205,7 +141,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 $old['body'],
                 $old['title']
             );
-            
+
             error_log('========== COLLEGE VALIDATION RESULT ==========');
             error_log('RESULT: ' . ($validation['result'] ?? 'missing'));
             error_log('API STATUS: ' . ($validation['api_status'] ?? 'missing'));
@@ -213,6 +149,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             error_log('CATEGORY: ' . ($validation['category'] ?? 'missing'));
             error_log('REASON: ' . ($validation['reason'] ?? 'missing'));
             error_log('===============================================');
+
             /* DETERMINE WHETHER GROQ CHECK IS NEEDED */
 
             $needsGroqCheck =
@@ -267,10 +204,6 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     $selectedCategory,
                     'groq_relevance_fallback',
                     $moderation['model'] ?? null
-<<<<<<< HEAD
-
-=======
->>>>>>> fabe5c5a47e745cc5f60878753cd1cba43d57e87
                 );
             }
 
@@ -286,49 +219,15 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             /* DEBUG LOGGING */
 
             error_log('========== QUESTION AI DEBUG ==========');
-
-            error_log(
-                'AI OK: ' .
-                var_export($moderation['ok'] ?? false, true)
-            );
-
-            error_log(
-                'API STATUS: ' .
-                ($moderation['api_status'] ?? 'missing')
-            );
-
-            error_log(
-                'AI MODEL: ' .
-                ($moderation['model'] ?? 'missing')
-            );
-
-            error_log(
-                'AI DECISION: ' .
-                ($moderation['moderation']['decision'] ?? 'missing')
-            );
-
-            error_log(
-                'AI REASON: ' .
-                ($moderation['moderation']['reason'] ?? 'missing')
-            );
-
-            error_log(
-                'VALIDATION RESULT: ' .
-                ($validation['result'] ?? 'missing')
-            );
-
-            error_log(
-                'VALIDATION API STATUS: ' .
-                ($validation['api_status'] ?? 'missing')
-            );
-
+            error_log('AI OK: ' . var_export($moderation['ok'] ?? false, true));
+            error_log('API STATUS: ' . ($moderation['api_status'] ?? 'missing'));
+            error_log('AI MODEL: ' . ($moderation['model'] ?? 'missing'));
+            error_log('AI DECISION: ' . ($moderation['moderation']['decision'] ?? 'missing'));
+            error_log('AI REASON: ' . ($moderation['moderation']['reason'] ?? 'missing'));
+            error_log('VALIDATION RESULT: ' . ($validation['result'] ?? 'missing'));
+            error_log('VALIDATION API STATUS: ' . ($validation['api_status'] ?? 'missing'));
             error_log('CATEGORY: ' . $selectedCategory);
-
-            error_log(
-                'CATEGORY MISMATCH: ' .
-                var_export($groqCategoryMismatch, true)
-            );
-
+            error_log('CATEGORY MISMATCH: ' . var_export($groqCategoryMismatch, true));
             error_log('======================================');
 
             /* BLOCK INVALID QUESTIONS */
@@ -374,9 +273,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     $moderation
                 );
 
-                error_log(
-                    'FINAL PUBLICATION STATUS: ' . $publicationStatus
-                );
+                error_log('FINAL PUBLICATION STATUS: ' . $publicationStatus);
 
                 /* SAVE QUESTION */
 
@@ -528,12 +425,11 @@ unset($_SESSION['flash']['error']);
    LOAD HEADER
 ===================================== */
 
-error_log('ASK QUESTION DEBUG: Before header');
-
 require __DIR__ . '/includes/header.php';
-
-error_log('ASK QUESTION DEBUG: Header loaded');
 ?>
+
+<link rel="stylesheet" href="./assets/css/root.css">
+<link rel="stylesheet" href="./assets/css/ask-question.css?v=2">
 
 <main id="ask-question-page" class="ask-question-page">
 
@@ -786,6 +682,8 @@ error_log('ASK QUESTION DEBUG: Header loaded');
     </div>
 
 </main>
+
+<?php include __DIR__ . '/footer.php'; ?>
 
 <script>
 document.addEventListener('DOMContentLoaded', function () {

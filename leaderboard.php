@@ -21,7 +21,6 @@ try {
      */
     $sql = "
         SELECT
-<<<<<<< HEAD
             u.user_id AS id,
             u.full_name AS name,
             u.department,
@@ -57,36 +56,6 @@ try {
             total_points DESC,
             u.full_name ASC
     ";
-=======
-            user_id,
-            COUNT(*) AS questions_asked
-        FROM questions
-        WHERE publication_status = 'APPROVED'
-        GROUP BY user_id
-    ) q ON q.user_id = u.user_id
-
-
-    LEFT JOIN (
-        SELECT
-            a.user_id,
-            COUNT(*) AS answers_given
-        FROM answers a
-        INNER JOIN questions q
-            ON q.id = a.question_id
-        AND q.publication_status = 'APPROVED'
-        WHERE a.status = 'Published'
-        GROUP BY a.user_id
-    ) a ON a.user_id = u.user_id
-
-
-    WHERE u.status = 'active'
-      AND u.role IN ('student', 'faculty', 'alumni', 'fresher')
-
-    ORDER BY
-        total_points DESC,
-        u.full_name ASC
-";
->>>>>>> fabe5c5a47e745cc5f60878753cd1cba43d57e87
 
     $stmt = $conn->prepare($sql);
     $stmt->execute();
