@@ -28,7 +28,9 @@ Apply `database/migrations/2026_11_add_college_content_validation.sql` once as w
 It creates the append-only validation-result table and the staff-managed verified
 college facts table. Existing installations must also apply
 `database/migrations/2026_11_add_relevant_answer_validation_status.sql` to allow the
-answer-relevance result code in the validation table.
+answer-relevance result code in the validation table. Apply
+`database/migrations/2026_11_add_user_profile_image.sql` once to add the profile
+image path used by student profile and avatar features.
 
 WORKFLOW
 - Students must be signed in to submit questions or answers.

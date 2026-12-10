@@ -7,6 +7,7 @@ require_once __DIR__ . '/lesder-db.php';
 
 $databaseError = '';
 
+<<<<<<< HEAD
 $perPage = 10;
 $pageInput = $_SERVER['REQUEST_METHOD'] === 'POST'
     ? ($_POST['page'] ?? 1)
@@ -99,6 +100,10 @@ $buildPageUrl = static function (int $targetPage) use (
 $answerValidationNotice = $_SESSION['flash']['answer_validation'] ?? null;
 unset($_SESSION['flash']['answer_validation']);
 
+=======
+$answerValidationNotice = $_SESSION['flash']['answer_validation'] ?? null;
+unset($_SESSION['flash']['answer_validation']);
+>>>>>>> fabe5c5a47e745cc5f60878753cd1cba43d57e87
 $currentUserId = filter_var(
     $_SESSION['user_id'] ?? null,
     FILTER_VALIDATE_INT,
@@ -175,6 +180,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         }
 
         /*
+<<<<<<< HEAD
          * PREVENT USERS FROM ANSWERING
          * THEIR OWN QUESTIONS.
          */
@@ -190,6 +196,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         }
 
         /*
+=======
+>>>>>>> fabe5c5a47e745cc5f60878753cd1cba43d57e87
          * Validate submission token.
          */
 
@@ -241,10 +249,13 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             : [];
 
 
+<<<<<<< HEAD
         /*
          * AI MODERATION
          */
 
+=======
+>>>>>>> fabe5c5a47e745cc5f60878753cd1cba43d57e87
         $validation = validateCollegeContent(
             $conn,
             (int)$currentUserId,
@@ -254,7 +265,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             (string)$question['question_title'],
             (string)$question['question_description']
         );
+<<<<<<< HEAD
 
+=======
+>>>>>>> fabe5c5a47e745cc5f60878753cd1cba43d57e87
 
         $moderation = groqRateLimitAllowed((int)$currentUserId, 'answer')
             ? moderateAnswer(
@@ -267,8 +281,11 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             : groqModerationFailure('answer', 'rate_limited');
 
 
+<<<<<<< HEAD
         $publicationStatus = moderationPublicationStatus($moderation);
 
+=======
+>>>>>>> fabe5c5a47e745cc5f60878753cd1cba43d57e87
         if (collegeAnswerCanUseRelevanceFallback($validation, $moderation)) {
             $validation = collegeValidationResult(
                 'answer',
@@ -299,8 +316,6 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             exit();
         }
 
-        $conn->beginTransaction();
-
         $publicationStatus = collegeAnswerCanPublish($validation, $moderation)
             ? 'APPROVED'
             : 'PENDING';
@@ -315,25 +330,40 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             ? 'Published'
             : 'Pending';
 
+<<<<<<< HEAD
         /*
          * INSERT ANSWER
          */
+=======
+
+        $conn->beginTransaction();
+>>>>>>> fabe5c5a47e745cc5f60878753cd1cba43d57e87
 
         $sql = "INSERT INTO answers
                 (
                     question_id,
                     user_id,
                     answer_text,
+<<<<<<< HEAD
                     status,
                     publication_status
+=======
+                    publication_status,
+                    created_at
+>>>>>>> fabe5c5a47e745cc5f60878753cd1cba43d57e87
                 )
                 VALUES
                 (
                     :question_id,
                     :user_id,
                     :answer_text,
+<<<<<<< HEAD
                     :status,
                     :publication_status
+=======
+                    :publication_status,
+                    NOW()
+>>>>>>> fabe5c5a47e745cc5f60878753cd1cba43d57e87
                 )";
 
         $stmt = $conn->prepare($sql);
@@ -342,8 +372,12 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             'question_id' => $questionId,
             'user_id' => $currentUserId,
             'answer_text' => $answerText,
+<<<<<<< HEAD
             'status' => $answerStatus,
             'publication_status' => $publicationStatus,
+=======
+            'publication_status' => $publicationStatus
+>>>>>>> fabe5c5a47e745cc5f60878753cd1cba43d57e87
         ]);
 
         $answerId = (int)$conn->lastInsertId();
@@ -443,9 +477,108 @@ try {
     $whereClauses = ["q.publication_status = 'APPROVED'"];
     $questionParams = [];
 
+<<<<<<< HEAD
     if ($selectedQuestionId !== null) {
         $whereClauses[] = 'q.id = :question_id';
         $questionParams['question_id'] = $selectedQuestionId;
+=======
+    $selectedQuestionId = filter_input(
+        INPUT_GET,
+        'question_id',
+        FILTER_VALIDATE_INT
+    );
+
+    /*
+     * If a specific question is selected, fetch it only if it is approved.
+     * Authors may view their own question and its relevant answers, but cannot
+     * submit an answer to their own question.
+     */
+
+    if ($selectedQuestionId !== false && $selectedQuestionId !== null) {
+
+        if ($canAnswer) {
+
+            $sql = "SELECT
+                        id,
+                        user_id,
+                        question_title,
+                        question_description,
+                        category,
+                        created_at
+                    FROM questions
+                    WHERE id = :id
+                      AND publication_status = 'APPROVED'";
+
+            $stmt = $conn->prepare($sql);
+
+            $stmt->execute([
+                'id' => $selectedQuestionId
+            ]);
+
+        } else {
+
+            $sql = "SELECT
+                        id,
+                        user_id,
+                        question_title,
+                        question_description,
+                        category,
+                        created_at
+                    FROM questions
+                    WHERE id = :id
+                      AND publication_status = 'APPROVED'";
+
+            $stmt = $conn->prepare($sql);
+
+            $stmt->execute([
+                'id' => $selectedQuestionId
+            ]);
+        }
+
+    } else {
+
+        /*
+         * Fetch all approved questions
+         * except the logged-in user's questions.
+         */
+
+        if ($canAnswer) {
+
+            $sql = "SELECT
+                        id,
+                        user_id,
+                        question_title,
+                        question_description,
+                        category,
+                        created_at
+                    FROM questions
+                    WHERE publication_status = 'APPROVED'
+                      AND user_id <> :user_id
+                    ORDER BY created_at DESC";
+
+            $stmt = $conn->prepare($sql);
+
+            $stmt->execute([
+                'user_id' => $currentUserId
+            ]);
+
+        } else {
+
+            $sql = "SELECT
+                        id,
+                        user_id,
+                        question_title,
+                        question_description,
+                        category,
+                        created_at
+                    FROM questions
+                    WHERE publication_status = 'APPROVED'
+                    ORDER BY created_at DESC";
+
+            $stmt = $conn->prepare($sql);
+            $stmt->execute();
+        }
+>>>>>>> fabe5c5a47e745cc5f60878753cd1cba43d57e87
     }
 
     if ($canAnswer) {
@@ -514,7 +647,12 @@ try {
     $questions = $stmt->fetchAll(PDO::FETCH_ASSOC);
 
     /*
+<<<<<<< HEAD
      * FETCH ONLY APPROVED ANSWERS.
+=======
+     * Show approved answers only after relevance validation. Authors may also
+     * see their own pending or rejected answers privately.
+>>>>>>> fabe5c5a47e745cc5f60878753cd1cba43d57e87
      */
 
     $answerQuery = $conn->prepare(
@@ -529,7 +667,24 @@ try {
          FROM answers a
          LEFT JOIN users u ON u.user_id = a.user_id
          WHERE a.question_id = :question_id
+<<<<<<< HEAD
            AND a.publication_status = 'APPROVED'
+=======
+<<<<<<< HEAD
+           AND a.status = 'Published'
+=======
+>>>>>>> c6b1dfa2c9c2ce43f2ebd6c708cc3b1d260ab4cd
+           AND (
+                (
+                    a.publication_status = 'APPROVED'
+                    AND validation.result_code = 'RELEVANT'
+                )
+                OR (
+                    a.user_id = :viewer_id
+                    AND a.publication_status IN ('PENDING', 'REJECTED')
+                )
+           )
+>>>>>>> fabe5c5a47e745cc5f60878753cd1cba43d57e87
          ORDER BY a.created_at ASC, a.id ASC"
     );
 
@@ -1176,6 +1331,10 @@ body[data-theme="dark"] .page-btn.active {
     <?php if (isset($_GET['success'])): ?>
 
         <div class="message <?= $_GET['success'] === 'approved' ? 'success' : 'review' ?>" role="status">
+<<<<<<< HEAD
+=======
+
+>>>>>>> fabe5c5a47e745cc5f60878753cd1cba43d57e87
             <?php if ($_GET['success'] === 'approved'): ?>
                 Your answer has been published successfully!
             <?php elseif ($_GET['success'] === 'irrelevant'): ?>
@@ -1183,6 +1342,16 @@ body[data-theme="dark"] .page-btn.active {
             <?php else: ?>
                 Your answer could not be confirmed as safe and relevant, so it was not published. The original submission is retained.
             <?php endif; ?>
+<<<<<<< HEAD
+=======
+        <?php if ($_GET['success'] === 'approved'): ?>
+            Your answer has been published successfully!
+        <?php elseif ($_GET['success'] === 'irrelevant'): ?>
+            Your answer does not address this question and was not submitted.
+        <?php else: ?>
+            Your answer could not be confirmed as safe and relevant, so it was not published. The original submission is retained.
+        <?php endif; ?>
+>>>>>>> fabe5c5a47e745cc5f60878753cd1cba43d57e87
         </div>
 
     <?php endif; ?>
@@ -1212,10 +1381,6 @@ body[data-theme="dark"] .page-btn.active {
             } elseif ($_GET['error'] === 'notfound') {
 
                 echo 'The selected question was not found or is not available for answering.';
-
-            } elseif ($_GET['error'] === 'ownquestion') {
-
-                echo 'You cannot answer a question that you posted yourself.';
 
             } else {
 
@@ -1466,7 +1631,7 @@ body[data-theme="dark"] .page-btn.active {
 
                     </form>
 
-                <?php else: ?>
+                <?php elseif (!$canAnswer): ?>
 
                     <p class="answer-meta">
                         <a href="login.php">Sign in</a> to submit an answer.
