@@ -589,11 +589,9 @@ img {
 .channel-icon {
   width: 54px;
   height: 54px;
-  display: grid;
-  place-items: center;
-  background: var(--bg-surface-muted);
+  display: block;
+  object-fit: cover;
   border-radius: 14px;
-  font-size: 24px;
   margin-bottom: 22px;
 }
 
@@ -1540,7 +1538,7 @@ img {
     <div class="channel-grid">
 
       <article class="channel-card">
-        <div class="channel-icon">📚</div>
+        <img class="channel-icon" src="https://images.unsplash.com/photo-1507842217343-583bb7270b66?auto=format&amp;fit=crop&amp;w=320&amp;h=320&amp;q=85" alt="College students studying together in a library">
         <h3>Academic Hub</h3>
         <p>
           Discuss subjects, share study materials, ask questions,
@@ -1553,7 +1551,7 @@ img {
       </article>
 
       <article class="channel-card">
-        <div class="channel-icon">💻</div>
+        <img class="channel-icon" src="https://images.unsplash.com/photo-1516321318423-f06f85e504b3?auto=format&amp;fit=crop&amp;w=320&amp;h=320&amp;q=85" alt="Students collaborating on computers in a college lab">
         <h3>Tech & Projects</h3>
         <p>
           Share coding ideas, find project partners, discuss
@@ -1566,7 +1564,7 @@ img {
       </article>
 
       <article class="channel-card">
-        <div class="channel-icon">📢</div>
+        <img class="channel-icon" src="https://images.unsplash.com/photo-1504711434969-e33886168f5c?auto=format&amp;fit=crop&amp;w=320&amp;h=320&amp;q=85" alt="Printed campus announcements displayed for students">
         <h3>Campus Announcements</h3>
         <p>
           Stay updated with college notices, academic schedules,
@@ -1579,7 +1577,7 @@ img {
       </article>
 
       <article class="channel-card">
-        <div class="channel-icon">🎯</div>
+        <img class="channel-icon" src="https://images.unsplash.com/photo-1521737711867-e3b97375f902?auto=format&amp;fit=crop&amp;w=320&amp;h=320&amp;q=85" alt="Students meeting with professionals during a placement interview">
         <h3>Placements & Careers</h3>
         <p>
           Discover internship opportunities, placement updates,
@@ -1592,7 +1590,7 @@ img {
       </article>
 
       <article class="channel-card">
-        <div class="channel-icon">🎉</div>
+        <img class="channel-icon" src="https://images.unsplash.com/photo-1470229722913-7c0e2dbbafd3?auto=format&amp;fit=crop&amp;w=320&amp;h=320&amp;q=85" alt="College students enjoying a live campus event">
         <h3>Clubs & Events</h3>
         <p>
           Connect with student clubs, discover campus activities,
@@ -1605,7 +1603,7 @@ img {
       </article>
 
       <article class="channel-card">
-        <div class="channel-icon">🌐</div>
+        <img class="channel-icon" src="https://images.unsplash.com/photo-1528605248644-14dd04022da1?auto=format&amp;fit=crop&amp;w=320&amp;h=320&amp;q=85" alt="College alumni networking and sharing a meal together">
         <h3>Alumni Network</h3>
         <p>
           Connect with AITAM alumni, learn from their experiences,
@@ -1911,9 +1909,9 @@ img {
         and make campus life more collaborative with AITAM Slack.
       </p>
 
-      <button class="btn btn-light" id="joinButton">
+      <a class="btn btn-light" id="joinButton" href="ask-question.php">
         Get Started <span>→</span>
-      </button>
+      </a>
     </div>
 
   </div>
@@ -2085,17 +2083,6 @@ function showToast(message) {
     toast.classList.remove("show");
   }, 3500);
 }
-
-
-/* --------------------------------
-   GET STARTED BUTTON
---------------------------------- */
-
-document.getElementById("joinButton").addEventListener("click", () => {
-  showToast(
-    "Welcome to AITAM Slack! Connect your registration system to get started."
-  );
-});
 
 
 /* --------------------------------
