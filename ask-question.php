@@ -278,6 +278,25 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 /* SAVE QUESTION */
 
                 $connection->beginTransaction();
+                $accountStatusStmt = $connection->prepare(
+                    'SELECT status FROM users WHERE user_id = :user_id FOR UPDATE'
+                );
+                $accountStatusStmt->execute([':user_id' => $userId]);
+
+                if ($accountStatusStmt->fetchColumn() !== 'active') {
+                    $connection->rollBack();
+                    unset(
+                        $_SESSION['user_id'],
+                        $_SESSION['full_name'],
+                        $_SESSION['email'],
+                        $_SESSION['department'],
+                        $_SESSION['role'],
+                        $_SESSION['profile_image']
+                    );
+                    $_SESSION['login_error'] =
+                        'Your account has been suspended. Contact the administrator.';
+                    redirect('login.php');
+                }
 
                 $insert = $connection->prepare(
                     "INSERT INTO questions

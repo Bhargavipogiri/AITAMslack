@@ -34,6 +34,26 @@ function require_login(): array
         redirect('login.php');
     }
 
+    global $pdo;
+    $statusStmt = $pdo->prepare(
+        'SELECT status FROM users WHERE user_id = :user_id LIMIT 1'
+    );
+    $statusStmt->execute([':user_id' => $userId]);
+
+    if ($statusStmt->fetchColumn() !== 'active') {
+        unset(
+            $_SESSION['user_id'],
+            $_SESSION['full_name'],
+            $_SESSION['email'],
+            $_SESSION['department'],
+            $_SESSION['role'],
+            $_SESSION['profile_image']
+        );
+        $_SESSION['login_error'] =
+            'Your account has been suspended. Contact the administrator.';
+        redirect('login.php');
+    }
+
     return ['user_id' => $userId];
 }
 

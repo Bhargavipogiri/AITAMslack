@@ -6,6 +6,7 @@ require_admin();
 
 require_once __DIR__ . '/includes/db.php';
 require_once dirname(__DIR__) . '/includes/ai_helpers.php';
+require_once __DIR__ . '/includes/user-restrictions.php';
 
 if (session_status() === PHP_SESSION_NONE) {
     session_start();
@@ -13,71 +14,6 @@ if (session_status() === PHP_SESSION_NONE) {
 
 if (empty($_SESSION['csrf_token'])) {
     $_SESSION['csrf_token'] = bin2hex(random_bytes(32));
-}
-
-function restrictActiveUserFromPage(PDO $pdo, int $userId): array
-{
-    $adminId = filter_var(
-        $_SESSION['admin_id'] ?? null,
-        FILTER_VALIDATE_INT,
-        ['options' => ['min_range' => 1]]
-    );
-
-    if ($adminId === false) {
-        return [false, 'Unable to verify the administrator account.'];
-    }
-
-    $identityStmt = $pdo->prepare(
-        'SELECT u.email AS user_email, admin.email AS admin_email
-         FROM users u
-         CROSS JOIN admin_users au
-         WHERE u.user_id = :user_id
-           AND au.id = :admin_id
-         LIMIT 1'
-    );
-    $identityStmt->execute([
-        ':user_id' => $userId,
-        ':admin_id' => $adminId
-    ]);
-    $identity = $identityStmt->fetch(PDO::FETCH_ASSOC);
-
-    if (!$identity) {
-        return [false, 'The selected user is unavailable.'];
-    }
-
-    if (
-        !is_string($identity['user_email'] ?? null) ||
-        !is_string($identity['admin_email'] ?? null) ||
-        trim($identity['user_email']) === '' ||
-        trim($identity['admin_email']) === ''
-    ) {
-        return [false, 'Unable to verify the selected account.'];
-    }
-
-    if (strcasecmp(trim($identity['user_email']), trim($identity['admin_email'])) === 0) {
-        return [false, 'You cannot restrict your own account.'];
-    }
-
-    $updateStmt = $pdo->prepare(
-        "UPDATE users
-         SET status = 'blocked'
-         WHERE user_id = :user_id
-           AND status = 'active'
-           AND NOT EXISTS (
-               SELECT 1
-               FROM admin_users au
-               WHERE au.id = :admin_id
-                 AND LOWER(au.email) = LOWER(users.email)
-           )"
-    );
-    $updateStmt->execute([
-        ':user_id' => $userId,
-        ':admin_id' => $adminId
-    ]);
-
-    return $updateStmt->rowCount() === 1
-        ? [true, 'User account restricted successfully.']
-        : [false, 'The account is already blocked or unavailable.'];
 }
 
 /* =========================================
@@ -112,20 +48,21 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         : '';
 
     if ($action === 'restrict_user') {
-        $userIdInput = $_POST['user_id'] ?? null;
-        $userId = is_string($userIdInput)
-            ? filter_var(
-                $userIdInput,
-                FILTER_VALIDATE_INT,
-                ['options' => ['min_range' => 1]]
-            )
-            : false;
+        $questionId = filter_var(
+            $_POST['question_id'] ?? null,
+            FILTER_VALIDATE_INT,
+            ['options' => ['min_range' => 1]]
+        );
 
-        if ($userId === false) {
-            $_SESSION['flash_message'] = 'Invalid user account.';
+        if ($questionId === false) {
+            $_SESSION['flash_message'] = 'Invalid question ID.';
         } else {
             try {
-                $restrictionResult = restrictActiveUserFromPage($pdo, (int)$userId);
+                $restrictionResult = restrict_user_from_record(
+                    $pdo,
+                    'question',
+                    (int)$questionId
+                );
                 $_SESSION['flash_message'] = $restrictionResult[1];
             } catch (PDOException $exception) {
                 error_log('Reported-question user restriction failed: ' . $exception->getMessage());
@@ -1025,18 +962,20 @@ $failedCount = (int)($stats['failed_count'] ?? 0);
                                                 data-role="<?= e($question['author_role']) ?>"
                                                 data-department="<?= e($question['author_department']) ?>"
                                                 data-phone="Not available"
+                                                data-user-id="<?= e($question['author_user_id']) ?>"
+                                                data-status="<?= e($question['author_status']) ?>"
                                             >
                                                 <i class="bi bi-eye"></i>
                                             </button>
                                             <button
                                                 type="button"
                                                 class="restrict-user-btn"
-                                                title="<?= $question['author_status'] === 'active' ? 'Restrict User' : 'User already blocked' ?>"
-                                                aria-label="<?= $question['author_status'] === 'active' ? 'Restrict User' : 'User already blocked' ?>"
-                                                data-user-id="<?= e($question['author_user_id']) ?>"
+                                                title="<?= $question['author_status'] !== 'active' ? 'User already blocked' : ($question['author_role'] === 'admin' ? 'Administrator accounts cannot be restricted' : 'Restrict User') ?>"
+                                                aria-label="<?= $question['author_status'] !== 'active' ? 'User already blocked' : ($question['author_role'] === 'admin' ? 'Administrator account restriction unavailable' : 'Restrict User') ?>"
+                                                data-question-id="<?= e($question['question_id']) ?>"
                                                 data-name="<?= e($question['author_name']) ?>"
                                                 data-email="<?= e($question['author_email']) ?>"
-                                                <?= $question['author_status'] === 'active' ? '' : 'disabled' ?>
+                                                <?= $question['author_status'] !== 'active' || $question['author_role'] === 'admin' || strcasecmp((string)$question['author_email'], (string)($_SESSION['admin_email'] ?? '')) === 0 ? 'disabled' : '' ?>
                                             >
                                                 <i class="bi bi-person-slash"></i>
                                             </button>
@@ -1240,10 +1179,12 @@ $failedCount = (int)($stats['failed_count'] ?? 0);
             </div>
             <div class="modal-body">
                 <div class="user-detail-row"><strong>Name</strong><span id="userDetailsName"></span></div>
+                <div class="user-detail-row"><strong>User ID</strong><span id="userDetailsId"></span></div>
                 <div class="user-detail-row"><strong>Email</strong><span id="userDetailsEmail"></span></div>
                 <div class="user-detail-row"><strong>Role</strong><span id="userDetailsRole"></span></div>
                 <div class="user-detail-row"><strong>Department</strong><span id="userDetailsDepartment"></span></div>
                 <div class="user-detail-row"><strong>Phone</strong><span id="userDetailsPhone">Not available</span></div>
+                <div class="user-detail-row"><strong>Account Status</strong><span id="userDetailsStatus"></span></div>
             </div>
         </div>
     </div>
@@ -1264,12 +1205,12 @@ $failedCount = (int)($stats['failed_count'] ?? 0);
                 </div>
                 <div class="modal-footer">
                     <input type="hidden" name="csrf_token" value="<?= e($_SESSION['csrf_token']) ?>">
-                    <input type="hidden" name="user_id" id="restrictionUserId">
+                    <input type="hidden" name="question_id" id="restrictionQuestionId">
                     <input type="hidden" name="action" value="restrict_user">
                     <input type="hidden" name="return_search" value="<?= e($search) ?>">
                     <input type="hidden" name="return_decision" value="<?= e($decision) ?>">
                     <button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal">Cancel</button>
-                    <button type="submit" class="btn btn-danger" id="restrictionSubmit">Restricted</button>
+                    <button type="submit" class="btn btn-danger" id="restrictionSubmit">Restrict User</button>
                 </div>
             </form>
         </div>
@@ -1455,17 +1396,19 @@ document.addEventListener('DOMContentLoaded', function () {
             document.getElementById('userDetailsRole').textContent = button.dataset.role || 'Not available';
             document.getElementById('userDetailsDepartment').textContent = button.dataset.department || 'Not available';
             document.getElementById('userDetailsPhone').textContent = button.dataset.phone || 'Not available';
+            document.getElementById('userDetailsId').textContent = button.dataset.userId || 'Not available';
+            document.getElementById('userDetailsStatus').textContent = button.dataset.status || 'Not available';
             window.bootstrap.Modal.getOrCreateInstance(detailsModal).show();
         });
     });
 
     document.querySelectorAll('.restrict-user-btn:not(:disabled)').forEach(function (button) {
         button.addEventListener('click', function () {
-            document.getElementById('restrictionUserId').value = button.dataset.userId || '';
             document.getElementById('restrictionUserName').textContent = button.dataset.name || '';
             document.getElementById('restrictionUserEmail').textContent = button.dataset.email || '';
             restrictionSubmit.disabled = false;
-            restrictionSubmit.textContent = 'Restricted';
+            document.getElementById('restrictionQuestionId').value = button.dataset.questionId || '';
+            restrictionSubmit.textContent = 'Restrict User';
             window.bootstrap.Modal.getOrCreateInstance(restrictionModal).show();
         });
     });
