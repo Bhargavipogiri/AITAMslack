@@ -2092,9 +2092,7 @@ function showToast(message) {
 --------------------------------- */
 
 document.getElementById("joinButton").addEventListener("click", () => {
-  showToast(
-    "Welcome to AITAM Slack! Connect your registration system to get started."
-  );
+  window.location.href = "question-history.php";
 });
 
 
