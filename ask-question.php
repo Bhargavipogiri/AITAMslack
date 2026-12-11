@@ -1,4 +1,3 @@
-
 <?php
 require_once __DIR__ . '/includes/bootstrap.php';
 
@@ -37,8 +36,7 @@ error_log('ASK QUESTION DEBUG: AI helpers loaded');
 ===================================== */
 
 $pageTitle = 'Ask a question';
-
-$pageStylesheet = '/AITAMslack/assets/css/ask-question.css';
+$pageStylesheet = './assets/css/ask-question.css';
 
 $errors = [];
 
@@ -133,11 +131,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 );
             }
 
-<<<<<<< HEAD
             /* COLLEGE CONTENT VALIDATION */
 
-=======
->>>>>>> c6b1dfa2c9c2ce43f2ebd6c708cc3b1d260ab4cd
             $validation = validateCollegeContent(
                 $connection,
                 $userId,
@@ -146,7 +141,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 $old['body'],
                 $old['title']
             );
-            
+
             error_log('========== COLLEGE VALIDATION RESULT ==========');
             error_log('RESULT: ' . ($validation['result'] ?? 'missing'));
             error_log('API STATUS: ' . ($validation['api_status'] ?? 'missing'));
@@ -154,6 +149,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             error_log('CATEGORY: ' . ($validation['category'] ?? 'missing'));
             error_log('REASON: ' . ($validation['reason'] ?? 'missing'));
             error_log('===============================================');
+
             /* DETERMINE WHETHER GROQ CHECK IS NEEDED */
 
             $needsGroqCheck =
@@ -223,49 +219,15 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             /* DEBUG LOGGING */
 
             error_log('========== QUESTION AI DEBUG ==========');
-
-            error_log(
-                'AI OK: ' .
-                var_export($moderation['ok'] ?? false, true)
-            );
-
-            error_log(
-                'API STATUS: ' .
-                ($moderation['api_status'] ?? 'missing')
-            );
-
-            error_log(
-                'AI MODEL: ' .
-                ($moderation['model'] ?? 'missing')
-            );
-
-            error_log(
-                'AI DECISION: ' .
-                ($moderation['moderation']['decision'] ?? 'missing')
-            );
-
-            error_log(
-                'AI REASON: ' .
-                ($moderation['moderation']['reason'] ?? 'missing')
-            );
-
-            error_log(
-                'VALIDATION RESULT: ' .
-                ($validation['result'] ?? 'missing')
-            );
-
-            error_log(
-                'VALIDATION API STATUS: ' .
-                ($validation['api_status'] ?? 'missing')
-            );
-
+            error_log('AI OK: ' . var_export($moderation['ok'] ?? false, true));
+            error_log('API STATUS: ' . ($moderation['api_status'] ?? 'missing'));
+            error_log('AI MODEL: ' . ($moderation['model'] ?? 'missing'));
+            error_log('AI DECISION: ' . ($moderation['moderation']['decision'] ?? 'missing'));
+            error_log('AI REASON: ' . ($moderation['moderation']['reason'] ?? 'missing'));
+            error_log('VALIDATION RESULT: ' . ($validation['result'] ?? 'missing'));
+            error_log('VALIDATION API STATUS: ' . ($validation['api_status'] ?? 'missing'));
             error_log('CATEGORY: ' . $selectedCategory);
-
-            error_log(
-                'CATEGORY MISMATCH: ' .
-                var_export($groqCategoryMismatch, true)
-            );
-
+            error_log('CATEGORY MISMATCH: ' . var_export($groqCategoryMismatch, true));
             error_log('======================================');
 
             /* BLOCK INVALID QUESTIONS */
@@ -311,13 +273,30 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     $moderation
                 );
 
-                error_log(
-                    'FINAL PUBLICATION STATUS: ' . $publicationStatus
-                );
+                error_log('FINAL PUBLICATION STATUS: ' . $publicationStatus);
 
                 /* SAVE QUESTION */
 
                 $connection->beginTransaction();
+                $accountStatusStmt = $connection->prepare(
+                    'SELECT status FROM users WHERE user_id = :user_id FOR UPDATE'
+                );
+                $accountStatusStmt->execute([':user_id' => $userId]);
+
+                if ($accountStatusStmt->fetchColumn() !== 'active') {
+                    $connection->rollBack();
+                    unset(
+                        $_SESSION['user_id'],
+                        $_SESSION['full_name'],
+                        $_SESSION['email'],
+                        $_SESSION['department'],
+                        $_SESSION['role'],
+                        $_SESSION['profile_image']
+                    );
+                    $_SESSION['login_error'] =
+                        'Your account has been suspended. Contact the administrator.';
+                    redirect('login.php');
+                }
 
                 $insert = $connection->prepare(
                     "INSERT INTO questions
@@ -465,12 +444,11 @@ unset($_SESSION['flash']['error']);
    LOAD HEADER
 ===================================== */
 
-error_log('ASK QUESTION DEBUG: Before header');
-
 require __DIR__ . '/includes/header.php';
-
-error_log('ASK QUESTION DEBUG: Header loaded');
 ?>
+
+<link rel="stylesheet" href="./assets/css/root.css">
+<link rel="stylesheet" href="./assets/css/ask-question.css?v=2">
 
 <main id="ask-question-page" class="ask-question-page">
 
@@ -723,6 +701,8 @@ error_log('ASK QUESTION DEBUG: Header loaded');
     </div>
 
 </main>
+
+<?php include __DIR__ . '/footer.php'; ?>
 
 <script>
 document.addEventListener('DOMContentLoaded', function () {

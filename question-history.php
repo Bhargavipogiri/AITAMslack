@@ -1,18 +1,33 @@
-
 <?php
 
 require_once __DIR__ . '/includes/bootstrap.php';
 
 $questions = [];
 $publicQuestionCount = 0;
+$filteredQuestionCount = 0;
 $databaseError = '';
 $successMessage = '';
 
-$currentUserId = filter_var(
-    $_SESSION['user_id'] ?? null,
-    FILTER_VALIDATE_INT,
-    ['options' => ['min_range' => 1]]
-);
+$perPage = 10;
+$pageNumber = filter_input(INPUT_GET, 'page', FILTER_VALIDATE_INT);
+if ($pageNumber === false || $pageNumber === null || $pageNumber < 1) {
+    $pageNumber = 1;
+}
+$totalPages = 1;
+
+$searchTerm = isset($_GET['q']) && is_string($_GET['q'])
+    ? trim($_GET['q'])
+    : '';
+$categories = ['Admissions', 'Academics', 'Placements', 'Campus Life'];
+$selectedCategory = isset($_GET['category']) && is_string($_GET['category'])
+    ? trim($_GET['category'])
+    : '';
+
+if (!in_array($selectedCategory, $categories, true)) {
+    $selectedCategory = '';
+}
+
+$hasActiveFilters = $searchTerm !== '' || $selectedCategory !== '';
 
 /* =====================================
    HELPER FUNCTION
@@ -38,148 +53,121 @@ if (!empty($_SESSION['flash']['success'])) {
 }
 
 /* =====================================
-   FETCH PUBLIC AND PERSONAL QUESTIONS
+   HELPER FOR PAGINATION URLS
 ===================================== */
 
-if ($currentUserId === false || $currentUserId === null) {
+$buildPageUrl = static function (int $targetPage) use ($searchTerm, $selectedCategory): string {
+    $params = ['page' => max(1, $targetPage)];
 
-    $databaseError = 'Unable to identify your account. Please log in again.';
-
-} else {
-
-    try {
-
-        $sql = "
-            SELECT
-                q.id,
-                q.user_id,
-                q.question_title,
-                q.question_description,
-                q.category,
-                q.status,
-                q.created_at,
-
-                validation.result_code AS validation_result,
-                validation.reason AS validation_reason,
-                validation.category AS validation_category,
-                validation.api_status AS validation_api_status,
-
-<<<<<<< HEAD
-                COALESCE(
-                    current_review.publication_status,
-                    'PENDING'
-                ) AS publication_status,
-
-                COALESCE(
-                    NULLIF(u.full_name, ''),
-                    CONCAT('User #', q.user_id)
-                ) AS user_name
-
-            FROM questions q
-=======
-        LEFT JOIN moderation_events current_review
-            ON current_review.id = (
-                SELECT MAX(me.id)
-                FROM moderation_events me
-                WHERE me.content_type = 'question'
-                  AND me.content_id = q.id
-            )
-        LEFT JOIN qa_validation_results validation
-            ON validation.id = (
-                SELECT MAX(qvr.id)
-                FROM qa_validation_results qvr
-                WHERE qvr.content_type = 'question'
-                  AND qvr.content_id = q.id
-            )
-
-        WHERE
-            current_review.publication_status = 'APPROVED'
-            OR q.user_id = :current_user_id
->>>>>>> c6b1dfa2c9c2ce43f2ebd6c708cc3b1d260ab4cd
-
-            LEFT JOIN users u
-                ON u.user_id = q.user_id
-
-            LEFT JOIN moderation_events current_review
-                ON current_review.id = (
-                    SELECT MAX(me.id)
-                    FROM moderation_events me
-                    WHERE me.content_type = 'question'
-                      AND me.content_id = q.id
-                )
-
-            LEFT JOIN qa_validation_results validation
-                ON validation.id = (
-                    SELECT MAX(qvr.id)
-                    FROM qa_validation_results qvr
-                    WHERE qvr.content_type = 'question'
-                      AND qvr.content_id = q.id
-                )
-
-            WHERE
-                current_review.publication_status = 'APPROVED'
-                OR q.user_id = :current_user_id
-
-            ORDER BY
-                q.created_at DESC,
-                q.id DESC
-        ";
-
-        $stmt = db()->prepare($sql);
-
-        $stmt->bindValue(
-            ':current_user_id',
-            $currentUserId,
-            PDO::PARAM_INT
-        );
-
-        $stmt->execute();
-
-        $questions = $stmt->fetchAll(PDO::FETCH_ASSOC);
-
-        /* =====================================
-           COUNT PUBLIC QUESTIONS
-        ===================================== */
-
-        $countSql = "
-            SELECT COUNT(*)
-            FROM questions q
-
-            INNER JOIN moderation_events current_review
-                ON current_review.id = (
-                    SELECT MAX(me.id)
-                    FROM moderation_events me
-                    WHERE me.content_type = 'question'
-                      AND me.content_id = q.id
-                )
-
-            WHERE current_review.publication_status = 'APPROVED'
-        ";
-
-        $countStmt = db()->query($countSql);
-
-        $publicQuestionCount = (int) $countStmt->fetchColumn();
-
-    } catch (PDOException $error) {
-
-        error_log(
-            'Question History Error: ' . $error->getMessage()
-        );
-
-        $databaseError =
-            'Unable to load questions. Please try again later.';
+    if ($searchTerm !== '') {
+        $params['q'] = $searchTerm;
     }
+    if ($selectedCategory !== '') {
+        $params['category'] = $selectedCategory;
+    }
+
+    return 'question-history.php?' . http_build_query($params);
+};
+
+/* =====================================
+   FETCH PUBLIC QUESTIONS WITH PAGINATION
+===================================== */
+
+try {
+    $connection = db();
+    $publicQuestionCount = (int) $connection
+        ->query("SELECT COUNT(*) FROM questions WHERE publication_status = 'APPROVED'")
+        ->fetchColumn();
+
+    $whereClauses = ["q.publication_status = 'APPROVED'"];
+    $queryParams = [];
+    $currentUserId = filter_var(
+        $_SESSION['user_id'] ?? null,
+        FILTER_VALIDATE_INT,
+        ['options' => ['min_range' => 1]]
+    );
+
+    if ($currentUserId !== false && $currentUserId !== null) {
+        $whereClauses = [
+            "(q.publication_status = 'APPROVED' OR q.user_id = :current_user_id)"
+        ];
+        $queryParams['current_user_id'] = $currentUserId;
+    }
+
+    if ($searchTerm !== '') {
+        $whereClauses[] = '(q.question_title LIKE :search_title OR q.question_description LIKE :search_description)';
+        $searchPattern = '%' . $searchTerm . '%';
+        $queryParams['search_title'] = $searchPattern;
+        $queryParams['search_description'] = $searchPattern;
+    }
+
+    if ($selectedCategory !== '') {
+        $whereClauses[] = "q.category = :category";
+        $queryParams['category'] = $selectedCategory;
+    }
+
+    $whereSql = implode(' AND ', $whereClauses);
+
+    $filteredCountSql = "SELECT COUNT(*) FROM questions q WHERE {$whereSql}";
+    $filteredCountStmt = $connection->prepare($filteredCountSql);
+    $filteredCountStmt->execute($queryParams);
+    $filteredQuestionCount = (int) $filteredCountStmt->fetchColumn();
+
+    $totalPages = max(1, (int) ceil($filteredQuestionCount / $perPage));
+    if ($pageNumber > $totalPages) {
+        $pageNumber = $totalPages;
+    }
+    $offset = ($pageNumber - 1) * $perPage;
+
+    $sql = "
+        SELECT
+            q.id,
+            q.user_id,
+            q.question_title,
+            q.question_description,
+            q.category,
+            q.status,
+            q.publication_status,
+            q.created_at,
+            COALESCE(
+                NULLIF(u.full_name, ''),
+                CONCAT('User #', q.user_id)
+            ) AS user_name,
+            u.profile_image
+        FROM questions q
+        LEFT JOIN users u
+            ON u.user_id = q.user_id
+        WHERE {$whereSql}
+        ORDER BY
+            q.created_at DESC,
+            q.id DESC
+        LIMIT :limit OFFSET :offset
+    ";
+    $stmt = $connection->prepare($sql);
+    foreach ($queryParams as $paramName => $paramValue) {
+        $stmt->bindValue(':' . $paramName, $paramValue);
+    }
+    $stmt->bindValue(':limit', $perPage, PDO::PARAM_INT);
+    $stmt->bindValue(':offset', $offset, PDO::PARAM_INT);
+    $stmt->execute();
+
+    $questions = $stmt->fetchAll(PDO::FETCH_ASSOC);
+
+} catch (PDOException $error) {
+    error_log('Question History Error: ' . $error->getMessage());
+    $databaseError = 'Unable to load questions. Please try again later.';
 }
 
-?>
+$rangeStart = $filteredQuestionCount > 0 ? (($pageNumber - 1) * $perPage) + 1 : 0;
+$rangeEnd = min($filteredQuestionCount, $pageNumber * $perPage);
 
+?>
 <!DOCTYPE html>
 <html lang="en">
 
 <head>
 
     <meta charset="UTF-8">
-
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
 
     <title>Question History | AITAM Slack</title>
@@ -209,7 +197,6 @@ body {
 ===================================== */
 
 .history-container {
-
     --history-bg: var(--bg-app, #f5f7fb);
     --history-card: var(--bg-surface, #ffffff);
     --history-text: var(--text-primary, #172033);
@@ -236,7 +223,6 @@ body {
 
 html[data-theme="dark"] .history-container,
 body[data-theme="dark"] .history-container {
-
     --history-bg: #0b1730;
     --history-card: #112544;
     --history-text: #f5f7ff;
@@ -273,37 +259,99 @@ body[data-theme="dark"] .history-container {
 ===================================== */
 
 .success-message {
-
     margin-bottom: 18px;
     padding: 14px 18px;
-
     border: 1px solid #198754;
     border-radius: 8px;
-
     background: #d1e7dd;
     color: #0f5132;
 }
 
 /* =====================================
-   QUESTION COUNT
+   QUESTION COUNT & PAGE RANGE
 ===================================== */
 
-.history-count {
-
-    display: inline-block;
-
+.history-meta-bar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
     margin-bottom: 22px;
-    padding: 10px 16px;
+}
 
+.history-count {
+    display: inline-block;
+    padding: 10px 16px;
     background: var(--history-soft);
     border: 1px solid var(--history-border);
-
     border-radius: 9px;
-
     color: var(--history-text);
-
     font-size: 15px;
     font-weight: 700;
+}
+
+.page-indicator {
+    color: var(--history-muted);
+    font-size: 14px;
+    font-weight: 600;
+}
+
+/* =====================================
+   SEARCH AND CATEGORY FILTERS
+===================================== */
+
+.question-filters {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(190px, 230px) auto auto;
+    gap: 12px;
+    margin-bottom: 24px;
+}
+
+.question-filters input,
+.question-filters select {
+    min-width: 0;
+    padding: 12px 14px;
+    color: var(--history-text);
+    background: var(--history-card);
+    border: 1px solid var(--history-border);
+    border-radius: 9px;
+}
+
+.question-filters input::placeholder {
+    color: var(--history-muted);
+}
+
+.filter-button {
+    padding: 11px 18px;
+    border: 0;
+    border-radius: 9px;
+    color: var(--text-on-brand);
+    background: var(--gradient-brand);
+    font-weight: 700;
+    cursor: pointer;
+    transition: var(--transition-fast);
+}
+
+.filter-button:hover {
+    opacity: 0.9;
+}
+
+.filter-clear {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    padding: 10px 16px;
+    border: 1px solid var(--history-border);
+    border-radius: 9px;
+    color: var(--history-text);
+    background: var(--history-card);
+    text-decoration: none;
+    font-weight: 700;
+}
+
+.filter-clear[hidden] {
+    display: none;
 }
 
 /* =====================================
@@ -320,16 +368,11 @@ body[data-theme="dark"] .history-container {
 ===================================== */
 
 .question-card {
-
     padding: 25px;
-
     background: var(--history-card);
-
     border: 1px solid var(--history-border);
     border-radius: 13px;
-
     box-shadow: 0 4px 15px rgba(0, 0, 0, 0.04);
-
     transition:
         background 0.3s ease,
         border 0.3s ease,
@@ -350,11 +393,9 @@ body[data-theme="dark"] .question-card {
 ===================================== */
 
 .question-top {
-
     display: flex;
     justify-content: space-between;
     align-items: flex-start;
-
     gap: 18px;
 }
 
@@ -366,15 +407,11 @@ body[data-theme="dark"] .question-card {
 }
 
 .question-card h3 {
-
     margin: 0 0 12px;
-
     color: var(--history-heading);
-
     font-size: 20px;
     font-weight: 700;
     line-height: 1.5;
-
     overflow-wrap: anywhere;
 }
 
@@ -383,14 +420,10 @@ body[data-theme="dark"] .question-card {
 ===================================== */
 
 .question-description {
-
     color: var(--history-muted);
-
     font-size: 15px;
     line-height: 1.8;
-
     margin: 10px 0 20px;
-
     overflow-wrap: anywhere;
 }
 
@@ -399,14 +432,10 @@ body[data-theme="dark"] .question-card {
 ===================================== */
 
 .question-meta {
-
     display: flex;
     flex-wrap: wrap;
-
     gap: 12px 20px;
-
     color: var(--history-muted);
-
     font-size: 13px;
     line-height: 1.6;
 }
@@ -420,16 +449,11 @@ body[data-theme="dark"] .question-card {
 ===================================== */
 
 .status {
-
     display: inline-block;
-
     padding: 7px 13px;
-
     border-radius: 20px;
-
     font-size: 12px;
     font-weight: 700;
-
     white-space: nowrap;
 }
 
@@ -472,26 +496,6 @@ body[data-theme="dark"] .question-card {
 }
 
 /* =====================================
-   VALIDATION RESULT
-===================================== */
-
-.validation-result {
-    margin-top: 16px;
-    padding: 12px 14px;
-    border: 1px solid var(--history-border);
-    border-radius: 9px;
-    background: var(--history-soft);
-    color: var(--history-text);
-    font-size: 13px;
-    line-height: 1.6;
-    overflow-wrap: anywhere;
-}
-
-.validation-result strong {
-    display: block;
-}
-
-/* =====================================
    ANSWER BUTTON
 ===================================== */
 
@@ -502,21 +506,14 @@ body[data-theme="dark"] .question-card {
 }
 
 .answer-btn {
-
     display: inline-block;
-
     padding: 11px 22px;
-
     background: var(--gradient-brand);
     color: var(--text-on-brand);
-
     text-decoration: none;
-
     border-radius: 9px;
-
     font-size: 14px;
     font-weight: 700;
-
     transition: var(--transition-fast);
 }
 
@@ -531,17 +528,84 @@ body[data-theme="dark"] .question-card {
 }
 
 /* =====================================
+   PAGINATION (REFERENCE PILL DESIGN WITH ROOT.CSS)
+===================================== */
+
+.pagination-nav {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: center;
+    gap: 10px;
+    margin-top: 32px;
+    padding: 16px 0 8px;
+}
+
+.page-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 42px;
+    height: 42px;
+    padding: 0 12px;
+    border-radius: 10px;
+    border: 1px solid transparent;
+    background: transparent;
+    color: var(--history-text, var(--text-primary));
+    text-decoration: none;
+    font-family: var(--font-family-base);
+    font-size: 16px;
+    font-weight: 500;
+    transition: background 0.18s ease, color 0.18s ease, border-color 0.18s ease;
+}
+
+.page-btn:hover:not(.disabled):not(.active) {
+    background: var(--history-soft, var(--surface-secondary));
+    color: var(--color-blue-800, #1c4d8d);
+}
+
+.page-btn.active {
+    background: rgba(73, 136, 196, 0.16);
+    color: var(--color-blue-800, #1c4d8d);
+    font-weight: 700;
+}
+
+.page-btn.nav-arrow {
+    color: var(--history-muted, var(--text-secondary));
+}
+
+.page-btn.disabled {
+    opacity: 0.35;
+    pointer-events: none;
+}
+
+.page-ellipsis {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 32px;
+    height: 42px;
+    color: var(--history-muted, var(--text-secondary));
+    font-size: 16px;
+    font-weight: 600;
+    letter-spacing: 1.5px;
+    user-select: none;
+}
+
+html[data-theme="dark"] .page-btn.active,
+body[data-theme="dark"] .page-btn.active {
+    background: rgba(189, 232, 245, 0.18);
+    color: var(--color-cyan-100, #bde8f5);
+}
+
+/* =====================================
    EMPTY STATE
 ===================================== */
 
 .empty-state {
-
     text-align: center;
-
     padding: 50px 20px;
-
     background: var(--history-card);
-
     border: 1px dashed var(--history-border);
     border-radius: 13px;
 }
@@ -563,17 +627,12 @@ body[data-theme="dark"] .question-card {
 ===================================== */
 
 .database-error {
-
     margin-bottom: 22px;
     padding: 15px 18px;
-
     background: rgba(220, 38, 38, 0.12);
-
     border: 1px solid #dc3545;
     border-radius: 9px;
-
     color: var(--history-text);
-
     font-size: 14px;
     line-height: 1.6;
 }
@@ -583,22 +642,15 @@ body[data-theme="dark"] .question-card {
 ===================================== */
 
 .back-link {
-
     display: inline-block;
-
     margin-top: 25px;
     padding: 12px 20px;
-
     background: var(--color-blue-600);
     color: var(--text-on-brand);
-
     text-decoration: none;
-
     border-radius: 9px;
-
     font-size: 14px;
     font-weight: 700;
-
     transition: var(--transition-fast);
 }
 
@@ -612,7 +664,6 @@ body[data-theme="dark"] .question-card {
 ===================================== */
 
 @media (max-width: 768px) {
-
     .history-container {
         margin: 25px auto;
         padding: 18px;
@@ -626,6 +677,9 @@ body[data-theme="dark"] .question-card {
         padding: 20px;
     }
 
+    .question-filters {
+        grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    }
 }
 
 /* =====================================
@@ -633,7 +687,6 @@ body[data-theme="dark"] .question-card {
 ===================================== */
 
 @media (max-width: 600px) {
-
     .history-container {
         margin: 18px auto;
         padding: 14px;
@@ -665,16 +718,22 @@ body[data-theme="dark"] .question-card {
         gap: 8px;
     }
 
-    .answer-btn {
-        width: 100%;
-        text-align: center;
+    .question-filters {
+        grid-template-columns: 1fr;
     }
 
+    .question-filters input,
+    .question-filters select,
+    .filter-button,
+    .filter-clear {
+        width: 100%;
+    }
+
+    .answer-btn,
     .back-link {
         width: 100%;
         text-align: center;
     }
-
 }
 
     </style>
@@ -690,55 +749,79 @@ body[data-theme="dark"] .question-card {
     <!-- PAGE HEADER -->
 
     <header class="history-header">
-
         <h1>Question History</h1>
-
-        <p>
-            View all previously submitted questions.
-        </p>
-
+        <p>Browse public questions by keyword or category.</p>
     </header>
 
     <!-- SUCCESS MESSAGE -->
 
     <?php if ($successMessage !== ''): ?>
-
         <div class="success-message" role="status">
             <?= e($successMessage) ?>
         </div>
-
     <?php endif; ?>
 
     <!-- DATABASE ERROR -->
 
     <?php if ($databaseError !== ''): ?>
-
         <div class="database-error" role="alert">
             <?= e($databaseError) ?>
         </div>
-
     <?php endif; ?>
 
-    <!-- TOTAL QUESTIONS -->
-
-    <div class="history-count">
-        Public Questions: <?= e((string)$publicQuestionCount) ?>
+    <!-- TOTAL & PAGE RANGE -->
+    <div class="history-meta-bar">
+        <div class="history-count">
+            Public Questions: <?= e((string)$publicQuestionCount) ?>
+        </div>
+        <?php if ($filteredQuestionCount > 0): ?>
+            <div class="page-indicator">
+                Showing <?= e((string)$rangeStart) ?>–<?= e((string)$rangeEnd) ?> of <?= e((string)$filteredQuestionCount) ?>
+                (Page <?= e((string)$pageNumber) ?> of <?= e((string)$totalPages) ?>)
+            </div>
+        <?php endif; ?>
     </div>
 
-    <!-- QUESTION LIST -->
+    <form class="question-filters" method="get" action="question-history.php" role="search">
+        <input
+            type="search"
+            name="q"
+            id="question-search"
+            value="<?= e($searchTerm) ?>"
+            placeholder="Search questions by keyword, subject, or topic..."
+            aria-label="Search public questions"
+        >
 
-    <section class="question-list">
+        <select name="category" id="question-category" aria-label="Filter by category">
+            <option value="">All Categories</option>
+            <?php foreach ($categories as $category): ?>
+                <option
+                    value="<?= e($category) ?>"
+                    <?= $selectedCategory === $category ? 'selected' : '' ?>
+                >
+                    <?= e($category) ?>
+                </option>
+            <?php endforeach; ?>
+        </select>
+
+        <button class="filter-button" type="submit">Search</button>
+        <a
+            class="filter-clear"
+            id="clear-question-filters"
+            href="question-history.php"
+            <?= $hasActiveFilters ? '' : 'hidden' ?>
+        >Clear</a>
+    </form>
+
+    <!-- QUESTION LIST -->
+    <section class="question-list" id="question-list">
 
         <?php if (!empty($questions)): ?>
 
             <?php foreach ($questions as $question): ?>
 
                 <?php
-
-                $publicationStatus = strtoupper(
-                    (string)($question['publication_status'] ?? '')
-                );
-
+                $publicationStatus = strtoupper((string)($question['publication_status'] ?? ''));
                 $isPublished = $publicationStatus === 'APPROVED';
 
                 $isPendingReview = $publicationStatus === 'PENDING';
@@ -759,21 +842,23 @@ body[data-theme="dark"] .question-card {
                             : 'rejected-review'
                     );
 
-                $createdAt = strtotime(
-                    (string)($question['created_at'] ?? '')
-                );
-
+                $createdAt = strtotime((string)($question['created_at'] ?? ''));
                 ?>
 
-                <article class="question-card">
+                <article
+                    class="question-card"
+                    data-category="<?= e((string)$question['category']) ?>"
+                    data-search="<?= e(implode(' ', [
+                        (string)$question['question_title'],
+                        (string)$question['question_description'],
+                        (string)$question['category'],
+                    ])) ?>"
+                >
 
                     <!-- QUESTION TITLE AND STATUS -->
 
                     <div class="question-top">
-
-                        <h3>
-                            <?= e($question['question_title']) ?>
-                        </h3>
+                        <h3><?= e((string)$question['question_title']) ?></h3>
 
                         <div class="status-row">
 
@@ -790,88 +875,30 @@ body[data-theme="dark"] .question-card {
                             <?php endif; ?>
 
                         </div>
-
                     </div>
 
                     <!-- QUESTION DESCRIPTION -->
 
                     <p class="question-description">
-                        <?= nl2br(e($question['question_description'])) ?>
+                        <?= nl2br(e((string)$question['question_description'])) ?>
                     </p>
 
                     <!-- QUESTION DETAILS -->
 
                     <div class="question-meta">
-
-                        <span>
-                            Question ID: #<?= e($question['id']) ?>
-                        </span>
-
-                        <span>
-                            User: <?= e($question['user_name']) ?>
-                        </span>
-
-                        <span>
-                            Category: <?= e($question['category']) ?>
-                        </span>
-
+                        <span>Question ID: #<?= e((string)$question['id']) ?></span>
+                        <span>User: <?= e((string)$question['user_name']) ?></span>
+                        <span>Category: <?= e((string)$question['category']) ?></span>
                         <span>
                             Date:
-
-                            <?= e(
-                                $createdAt
-                                    ? date('d M Y, h:i A', $createdAt)
-                                    : 'Unknown'
-                            ) ?>
-
+                            <?= e($createdAt ? date('d M Y, h:i A', $createdAt) : 'Unknown') ?>
                         </span>
-
                     </div>
-
-                    <!-- AI VALIDATION DETAILS -->
-
-                    <?php if (!empty($question['validation_result'])): ?>
-
-                        <div class="validation-result" role="status">
-
-                            <?php if (
-                                $isPublished &&
-                                $question['validation_result'] === 'REVIEW_REQUIRED' &&
-                                $question['validation_api_status'] !== 'ok'
-                            ): ?>
-
-                                <strong>
-                                    Topic validation unavailable ·
-                                    <?= e($question['validation_category']) ?>
-                                </strong>
-
-                                This question was published after its selected
-                                topic and existing moderation checks passed.
-                                Answers are open.
-
-                            <?php else: ?>
-
-                                <strong>
-                                    Validation:
-                                    <?= e($question['validation_result']) ?>
-                                    ·
-                                    <?= e($question['validation_category']) ?>
-                                </strong>
-
-                                <?= e($question['validation_reason']) ?>
-
-                            <?php endif; ?>
-
-                        </div>
-
-                    <?php endif; ?>
 
                     <!-- ANSWER BUTTON -->
 
                     <div class="question-actions">
-
                         <?php if ($isPublished): ?>
-
                             <a
                                 href="answer.php?question_id=<?= urlencode((string)$question['id']) ?>"
                                 class="answer-btn"
@@ -879,24 +906,18 @@ body[data-theme="dark"] .question-card {
                             >
                                 Answer →
                             </a>
-
                         <?php elseif ($isPendingReview): ?>
-
                             <span class="question-meta">
                                 This question is visible only to you
                                 while it awaits review.
                             </span>
-
                         <?php else: ?>
-
                             <span class="question-meta">
                                 This submission was not published.
                                 Contact an administrator if you need
                                 more information.
                             </span>
-
                         <?php endif; ?>
-
                     </div>
 
                 </article>
@@ -905,21 +926,89 @@ body[data-theme="dark"] .question-card {
 
         <?php else: ?>
 
-            <!-- EMPTY STATE -->
-
-            <div class="empty-state">
-
-                <h3>No Questions Found</h3>
-
-                <p>
-                    No public questions or personal submissions were found.
-                </p>
-
+            <div class="empty-state" id="question-empty-state">
+                <h3>No matching questions found</h3>
+                <p>Try a different keyword or category.</p>
             </div>
 
         <?php endif; ?>
 
     </section>
+
+    <!-- PAGINATION CONTROLS: < [1] 2 3 ... N > -->
+    <?php if ($filteredQuestionCount > 0): ?>
+        <?php
+        $pageItems = [];
+
+        if ($totalPages <= 8) {
+            for ($i = 1; $i <= $totalPages; $i++) {
+                $pageItems[] = $i;
+            }
+        } elseif ($pageNumber <= 5) {
+            $pageItems = [1, 2, 3, 4, 5, 6, 7, '...', $totalPages];
+        } elseif ($pageNumber >= $totalPages - 4) {
+            $pageItems = [
+                1,
+                '...',
+                $totalPages - 6,
+                $totalPages - 5,
+                $totalPages - 4,
+                $totalPages - 3,
+                $totalPages - 2,
+                $totalPages - 1,
+                $totalPages,
+            ];
+        } else {
+            $pageItems = [
+                1,
+                '...',
+                $pageNumber - 2,
+                $pageNumber - 1,
+                $pageNumber,
+                $pageNumber + 1,
+                $pageNumber + 2,
+                '...',
+                $totalPages,
+            ];
+        }
+        ?>
+
+        <nav class="pagination-nav" aria-label="Question history pagination">
+            <a
+                class="page-btn nav-arrow <?= $pageNumber <= 1 ? 'disabled' : '' ?>"
+                href="<?= e($buildPageUrl(max(1, $pageNumber - 1))) ?>"
+                aria-label="Previous page"
+            >
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <polyline points="15 18 9 12 15 6"></polyline>
+                </svg>
+            </a>
+
+            <?php foreach ($pageItems as $item): ?>
+                <?php if ($item === '...'): ?>
+                    <span class="page-ellipsis" aria-hidden="true">&hellip;</span>
+                <?php else: ?>
+                    <a
+                        class="page-btn <?= (int)$item === $pageNumber ? 'active' : '' ?>"
+                        href="<?= e($buildPageUrl((int)$item)) ?>"
+                        <?= (int)$item === $pageNumber ? 'aria-current="page"' : '' ?>
+                    >
+                        <?= e((string)$item) ?>
+                    </a>
+                <?php endif; ?>
+            <?php endforeach; ?>
+
+            <a
+                class="page-btn nav-arrow <?= $pageNumber >= $totalPages ? 'disabled' : '' ?>"
+                href="<?= e($buildPageUrl(min($totalPages, $pageNumber + 1))) ?>"
+                aria-label="Next page"
+            >
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <polyline points="9 18 15 12 9 6"></polyline>
+                </svg>
+            </a>
+        </nav>
+    <?php endif; ?>
 
     <!-- BACK TO DASHBOARD -->
 
@@ -929,7 +1018,7 @@ body[data-theme="dark"] .question-card {
 
 </main>
 
-<?php include 'footer.php'; ?>
+<?php include __DIR__ . '/footer.php'; ?>
 
 </body>
 </html>

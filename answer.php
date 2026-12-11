@@ -1,4 +1,3 @@
-
 <?php
 
 require_once __DIR__ . '/includes/bootstrap.php';
@@ -7,19 +6,117 @@ require_once __DIR__ . '/includes/ai_validation.php';
 require_once __DIR__ . '/lesder-db.php';
 
 $databaseError = '';
-<<<<<<< HEAD
 
-=======
->>>>>>> c6b1dfa2c9c2ce43f2ebd6c708cc3b1d260ab4cd
+$perPage = 10;
+$pageInput = $_SERVER['REQUEST_METHOD'] === 'POST'
+    ? ($_POST['page'] ?? 1)
+    : ($_GET['page'] ?? 1);
+$pageNumber = is_string($pageInput) || is_int($pageInput)
+    ? filter_var($pageInput, FILTER_VALIDATE_INT)
+    : false;
+if ($pageNumber === false || $pageNumber === null || $pageNumber < 1) {
+    $pageNumber = 1;
+}
+$totalPages = 1;
+$filteredQuestionCount = 0;
+
+$categories = ['Admissions', 'Academics', 'Placements', 'Campus Life'];
+$requestSearchInput = $_SERVER['REQUEST_METHOD'] === 'POST'
+    ? ($_POST['q'] ?? '')
+    : ($_GET['q'] ?? '');
+$searchQuery = is_string($requestSearchInput)
+    ? trim($requestSearchInput)
+    : '';
+$requestCategoryInput = $_SERVER['REQUEST_METHOD'] === 'POST'
+    ? ($_POST['category'] ?? '')
+    : ($_GET['category'] ?? '');
+$selectedCategory = is_string($requestCategoryInput)
+    ? trim($requestCategoryInput)
+    : '';
+
+if (!in_array($selectedCategory, $categories, true)) {
+    $selectedCategory = '';
+}
+
+$questionIdInput = $_GET['question_id'] ?? null;
+$selectedQuestionId = is_string($questionIdInput) || is_int($questionIdInput)
+    ? filter_var($questionIdInput, FILTER_VALIDATE_INT)
+    : false;
+
+if ($selectedQuestionId === false || $selectedQuestionId < 1) {
+    $selectedQuestionId = null;
+}
+
+$hasActiveFilters = $searchQuery !== '' || $selectedCategory !== '';
+$clearFilterParams = $selectedQuestionId !== null
+    ? ['question_id' => $selectedQuestionId]
+    : [];
+$clearFiltersUrl = 'answer.php' . ($clearFilterParams
+    ? '?' . http_build_query($clearFilterParams)
+    : '');
+
+$buildAnswerUrl = static function (
+    ?int $questionId,
+    string $searchQuery,
+    string $category,
+    array $extra = []
+): string {
+    $params = [];
+
+    if ($questionId !== null && $questionId > 0) {
+        $params['question_id'] = $questionId;
+    }
+
+    if ($searchQuery !== '') {
+        $params['q'] = $searchQuery;
+    }
+
+    if ($category !== '') {
+        $params['category'] = $category;
+    }
+
+    foreach ($extra as $key => $value) {
+        $params[$key] = $value;
+    }
+
+    return 'answer.php' . ($params ? '?' . http_build_query($params) : '');
+};
+
+$buildPageUrl = static function (int $targetPage) use (
+    $buildAnswerUrl,
+    $selectedQuestionId,
+    $searchQuery,
+    $selectedCategory
+): string {
+    return $buildAnswerUrl(
+        $selectedQuestionId,
+        $searchQuery,
+        $selectedCategory,
+        ['page' => max(1, $targetPage)]
+    );
+};
+
 $answerValidationNotice = $_SESSION['flash']['answer_validation'] ?? null;
 unset($_SESSION['flash']['answer_validation']);
+
 $currentUserId = filter_var(
     $_SESSION['user_id'] ?? null,
     FILTER_VALIDATE_INT,
     ['options' => ['min_range' => 1]]
 );
 
-$canAnswer = $currentUserId !== false && $currentUserId !== null;
+$hasUserSession = $currentUserId !== false && $currentUserId !== null;
+$canAnswer = $hasUserSession;
+$accountRestricted = false;
+
+if ($canAnswer) {
+    $accountStatusStmt = $conn->prepare(
+        'SELECT status FROM users WHERE user_id = :user_id LIMIT 1'
+    );
+    $accountStatusStmt->execute([':user_id' => $currentUserId]);
+    $canAnswer = $accountStatusStmt->fetchColumn() === 'active';
+    $accountRestricted = !$canAnswer;
+}
 
 /* =====================================
    SUBMIT ANSWER
@@ -37,13 +134,32 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     $answerInput = $_POST['answer_text'] ?? '';
     $answerText = is_string($answerInput) ? trim($answerInput) : '';
 
+    $redirectPageExtra = $pageNumber > 1 ? ['page' => $pageNumber] : [];
+
     if (!$canAnswer) {
+        if ($accountRestricted) {
+            unset(
+                $_SESSION['user_id'],
+                $_SESSION['full_name'],
+                $_SESSION['email'],
+                $_SESSION['department'],
+                $_SESSION['role'],
+                $_SESSION['profile_image']
+            );
+            $_SESSION['login_error'] =
+                'Your account has been suspended. Contact the administrator.';
+        }
         header('Location: login.php');
         exit();
     }
 
     if ($questionId === false || $questionId < 1 || $answerText === '') {
-        header("Location: answer.php?error=invalid");
+        header('Location: ' . $buildAnswerUrl(
+            $questionId === false ? null : (int)$questionId,
+            $searchQuery,
+            $selectedCategory,
+            array_merge($redirectPageExtra, ['error' => 'invalid'])
+        ));
         exit();
     }
 
@@ -61,9 +177,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 question_title,
                 question_description,
                 category
-             FROM questions
-             WHERE id = :id
-               AND publication_status = 'APPROVED'
+             FROM questions q
+             WHERE q.id = :id
+               AND q.publication_status = 'APPROVED'
              LIMIT 1"
         );
 
@@ -72,7 +188,27 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $question = $check->fetch(PDO::FETCH_ASSOC);
 
         if (!$question) {
-            header("Location: answer.php?question_id=" . $questionId . "&error=notfound");
+            header('Location: ' . $buildAnswerUrl(
+                (int)$questionId,
+                $searchQuery,
+                $selectedCategory,
+                array_merge($redirectPageExtra, ['error' => 'notfound'])
+            ));
+            exit();
+        }
+
+        /*
+         * PREVENT USERS FROM ANSWERING
+         * THEIR OWN QUESTIONS.
+         */
+
+        if ((int)$question['user_id'] === (int)$currentUserId) {
+            header('Location: ' . $buildAnswerUrl(
+                (int)$questionId,
+                $searchQuery,
+                $selectedCategory,
+                array_merge($redirectPageExtra, ['error' => 'ownquestion'])
+            ));
             exit();
         }
 
@@ -85,7 +221,12 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $questionId,
             $_POST['submission_token'] ?? null
         )) {
-            header("Location: answer.php?question_id=" . $questionId . "&error=invalid");
+            header('Location: ' . $buildAnswerUrl(
+                (int)$questionId,
+                $searchQuery,
+                $selectedCategory,
+                array_merge($redirectPageExtra, ['error' => 'invalid'])
+            ));
             exit();
         }
 
@@ -98,7 +239,12 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             : strlen($answerText);
 
         if ($answerLength > 10000) {
-            header("Location: answer.php?question_id=" . $questionId . "&error=invalid");
+            header('Location: ' . $buildAnswerUrl(
+                (int)$questionId,
+                $searchQuery,
+                $selectedCategory,
+                array_merge($redirectPageExtra, ['error' => 'invalid'])
+            ));
             exit();
         }
 
@@ -117,12 +263,11 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             ? $duplicateCheck['matches']
             : [];
 
-<<<<<<< HEAD
+
         /*
          * AI MODERATION
          */
-=======
->>>>>>> c6b1dfa2c9c2ce43f2ebd6c708cc3b1d260ab4cd
+
         $validation = validateCollegeContent(
             $conn,
             (int)$currentUserId,
@@ -132,10 +277,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             (string)$question['question_title'],
             (string)$question['question_description']
         );
-<<<<<<< HEAD
 
-=======
->>>>>>> c6b1dfa2c9c2ce43f2ebd6c708cc3b1d260ab4cd
         $moderation = groqRateLimitAllowed((int)$currentUserId, 'answer')
             ? moderateAnswer(
                 (string)$question['question_title'],
@@ -146,10 +288,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             )
             : groqModerationFailure('answer', 'rate_limited');
 
-<<<<<<< HEAD
+
         $publicationStatus = moderationPublicationStatus($moderation);
-=======
->>>>>>> c6b1dfa2c9c2ce43f2ebd6c708cc3b1d260ab4cd
+
         if (collegeAnswerCanUseRelevanceFallback($validation, $moderation)) {
             $validation = collegeValidationResult(
                 'answer',
@@ -171,51 +312,70 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 'reason' => $rejectedValidation['reason'],
                 'category' => $rejectedValidation['category'],
             ];
-            header(
-                "Location: answer.php?question_id=" .
-                $questionId .
-                '&success=irrelevant'
-            );
+            header('Location: ' . $buildAnswerUrl(
+                (int)$questionId,
+                $searchQuery,
+                $selectedCategory,
+                array_merge($redirectPageExtra, ['success' => 'irrelevant'])
+            ));
             exit();
         }
 
         $publicationStatus = collegeAnswerCanPublish($validation, $moderation)
             ? 'APPROVED'
             : 'PENDING';
-<<<<<<< HEAD
+
 
         /*
-         * IMPORTANT:
-         * answers table uses:
-         * Published, Pending, Hidden
-         *
-         * moderation_events uses:
-         * APPROVED, PENDING, REJECTED
+         * Keep the answer's moderation state in publication_status
+         * and the existing display state in status.
          */
 
         $answerStatus = $publicationStatus === 'APPROVED'
             ? 'Published'
             : 'Pending';
 
-=======
->>>>>>> c6b1dfa2c9c2ce43f2ebd6c708cc3b1d260ab4cd
+        /*
+         * INSERT ANSWER
+         */
+
         $conn->beginTransaction();
+        $accountStatusStmt = $conn->prepare(
+            'SELECT status FROM users WHERE user_id = :user_id FOR UPDATE'
+        );
+        $accountStatusStmt->execute([':user_id' => $currentUserId]);
+
+        if ($accountStatusStmt->fetchColumn() !== 'active') {
+            $conn->rollBack();
+            unset(
+                $_SESSION['user_id'],
+                $_SESSION['full_name'],
+                $_SESSION['email'],
+                $_SESSION['department'],
+                $_SESSION['role'],
+                $_SESSION['profile_image']
+            );
+            $_SESSION['login_error'] =
+                'Your account has been suspended. Contact the administrator.';
+            header('Location: login.php');
+            exit();
+        }
 
         $sql = "INSERT INTO answers
                 (
                     question_id,
                     user_id,
                     answer_text,
-                    publication_status,
-                    created_at
+                    status,
+                    publication_status
                 )
                 VALUES
                 (
                     :question_id,
                     :user_id,
                     :answer_text,
-                    :publication_status,
-                    NOW()
+                    :status,
+                    :publication_status
                 )";
 
         $stmt = $conn->prepare($sql);
@@ -224,7 +384,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             'question_id' => $questionId,
             'user_id' => $currentUserId,
             'answer_text' => $answerText,
-            'publication_status' => $publicationStatus
+            'status' => $answerStatus,
+            'publication_status' => $publicationStatus,
         ]);
 
         $answerId = (int)$conn->lastInsertId();
@@ -235,9 +396,6 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
         /*
          * RECORD AI MODERATION HISTORY
-         *
-         * Keep the uppercase publication status
-         * for moderation_events.
          */
 
         recordModerationEvent(
@@ -282,12 +440,15 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             'category' => $validation['category'],
         ];
 
-        header(
-            "Location: answer.php?question_id=" .
-            $questionId .
-            "&success=" .
-            ($publicationStatus === 'APPROVED' ? 'approved' : 'pending')
-        );
+        header('Location: ' . $buildAnswerUrl(
+            (int)$questionId,
+            $searchQuery,
+            $selectedCategory,
+            array_merge(
+                $redirectPageExtra,
+                ['success' => $publicationStatus === 'APPROVED' ? 'approved' : 'pending']
+            )
+        ));
 
         exit();
 
@@ -302,124 +463,99 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             get_class($ex) . ' (' . $ex->getCode() . ')'
         );
 
-        header("Location: answer.php?question_id=" . $questionId . "&error=database");
+        header('Location: ' . $buildAnswerUrl(
+            (int)$questionId,
+            $searchQuery,
+            $selectedCategory,
+            array_merge($redirectPageExtra, ['error' => 'database'])
+        ));
         exit();
     }
 }
 
 /* =====================================
-   FETCH QUESTIONS
+   FETCH QUESTIONS WITH PAGINATION
 ===================================== */
 
 $questions = [];
 $answerQuery = null;
+$answerFetchError = false;
 
 try {
+    $whereClauses = ["q.publication_status = 'APPROVED'"];
+    $questionParams = [];
 
-    $selectedQuestionId = filter_input(
-        INPUT_GET,
-        'question_id',
-        FILTER_VALIDATE_INT
-    );
-
-    /*
-     * If a specific question is selected, fetch it only if it is approved.
-     * Authors may view their own question and its relevant answers, but cannot
-     * submit an answer to their own question.
-     */
-
-    if ($selectedQuestionId !== false && $selectedQuestionId !== null) {
-
-        if ($canAnswer) {
-
-            $sql = "SELECT
-                        id,
-                        user_id,
-                        question_title,
-                        question_description,
-                        category,
-                        created_at
-                    FROM questions
-                    WHERE id = :id
-                      AND publication_status = 'APPROVED'";
-
-            $stmt = $conn->prepare($sql);
-
-            $stmt->execute([
-                'id' => $selectedQuestionId
-            ]);
-
-        } else {
-
-            $sql = "SELECT
-                        id,
-                        user_id,
-                        question_title,
-                        question_description,
-                        category,
-                        created_at
-                    FROM questions
-                    WHERE id = :id
-                      AND publication_status = 'APPROVED'";
-
-            $stmt = $conn->prepare($sql);
-
-            $stmt->execute([
-                'id' => $selectedQuestionId
-            ]);
-        }
-
-    } else {
-
-        /*
-         * Fetch all approved questions
-         * except the logged-in user's questions.
-         */
-
-        if ($canAnswer) {
-
-            $sql = "SELECT
-                        id,
-                        user_id,
-                        question_title,
-                        question_description,
-                        category,
-                        created_at
-                    FROM questions
-                    WHERE publication_status = 'APPROVED'
-                      AND user_id <> :user_id
-                    ORDER BY created_at DESC";
-
-            $stmt = $conn->prepare($sql);
-
-            $stmt->execute([
-                'user_id' => $currentUserId
-            ]);
-
-        } else {
-
-            $sql = "SELECT
-                        id,
-                        user_id,
-                        question_title,
-                        question_description,
-                        category,
-                        created_at
-                    FROM questions
-                    WHERE publication_status = 'APPROVED'
-                    ORDER BY created_at DESC";
-
-            $stmt = $conn->prepare($sql);
-            $stmt->execute();
-        }
+    if ($selectedQuestionId !== null) {
+        $whereClauses[] = 'q.id = :question_id';
+        $questionParams['question_id'] = $selectedQuestionId;
     }
+
+    if ($canAnswer) {
+        $whereClauses[] = 'q.user_id <> :user_id';
+        $questionParams['user_id'] = $currentUserId;
+    }
+
+    if ($searchQuery !== '') {
+        $whereClauses[] = "(
+            q.question_title LIKE :search_title
+            OR q.question_description LIKE :search_desc
+            OR EXISTS (
+                SELECT 1
+                FROM answers a_search
+                WHERE a_search.question_id = q.id
+                  AND a_search.publication_status = 'APPROVED'
+                  AND a_search.answer_text LIKE :search_answer
+            )
+        )";
+        $searchPattern = '%' . $searchQuery . '%';
+        $questionParams['search_title'] = $searchPattern;
+        $questionParams['search_desc'] = $searchPattern;
+        $questionParams['search_answer'] = $searchPattern;
+    }
+
+    if ($selectedCategory !== '') {
+        $whereClauses[] = 'q.category = :category';
+        $questionParams['category'] = $selectedCategory;
+    }
+
+    $whereSql = implode(' AND ', $whereClauses);
+
+    // 1. Count total matching questions for pagination
+    $countSql = "SELECT COUNT(*) FROM questions q WHERE {$whereSql}";
+    $countStmt = $conn->prepare($countSql);
+    $countStmt->execute($questionParams);
+    $filteredQuestionCount = (int)$countStmt->fetchColumn();
+
+    $totalPages = max(1, (int)ceil($filteredQuestionCount / $perPage));
+    if ($pageNumber > $totalPages) {
+        $pageNumber = $totalPages;
+    }
+    $offset = ($pageNumber - 1) * $perPage;
+
+    // 2. Fetch current page of 10 questions
+    $sql = "SELECT
+                q.id,
+                q.user_id,
+                q.question_title,
+                q.question_description,
+                q.category,
+                q.created_at
+            FROM questions q
+            WHERE {$whereSql}
+            ORDER BY q.created_at DESC, q.id DESC
+            LIMIT :limit OFFSET :offset";
+
+    $stmt = $conn->prepare($sql);
+    foreach ($questionParams as $paramKey => $paramValue) {
+        $stmt->bindValue(':' . $paramKey, $paramValue);
+    }
+    $stmt->bindValue(':limit', $perPage, PDO::PARAM_INT);
+    $stmt->bindValue(':offset', $offset, PDO::PARAM_INT);
+    $stmt->execute();
 
     $questions = $stmt->fetchAll(PDO::FETCH_ASSOC);
 
-    /*
-     * Show approved answers only after relevance validation. Authors may also
-     * see their own pending or rejected answers privately.
-     */
+    /* Fetch approved answers only. */
 
     $answerQuery = $conn->prepare(
         "SELECT
@@ -428,50 +564,28 @@ try {
             a.answer_text,
             a.created_at,
             a.publication_status,
-            validation.result_code AS validation_result,
-            validation.reason AS validation_reason,
-            validation.category AS validation_category,
-            COALESCE(NULLIF(s.name, ''), NULLIF(u.full_name, '')) AS author_name,
-            COALESCE(NULLIF(s.department, ''), NULLIF(u.department, '')) AS author_department
+            u.full_name AS author_name,
+            u.department AS author_department
          FROM answers a
-         LEFT JOIN students s ON s.id = a.user_id
          LEFT JOIN users u ON u.user_id = a.user_id
-         LEFT JOIN qa_validation_results validation
-            ON validation.id = (
-                SELECT MAX(qvr.id)
-                FROM qa_validation_results qvr
-                WHERE qvr.content_type = 'answer'
-                  AND qvr.content_id = a.id
-            )
          WHERE a.question_id = :question_id
-<<<<<<< HEAD
-           AND a.status = 'Published'
-=======
->>>>>>> c6b1dfa2c9c2ce43f2ebd6c708cc3b1d260ab4cd
-           AND (
-                (
-                    a.publication_status = 'APPROVED'
-                    AND validation.result_code = 'RELEVANT'
-                )
-                OR (
-                    a.user_id = :viewer_id
-                    AND a.publication_status IN ('PENDING', 'REJECTED')
-                )
-           )
+           AND a.publication_status = 'APPROVED'
          ORDER BY a.created_at ASC, a.id ASC"
     );
 
-} catch (PDOException $ex) {
+} catch (PDOException $e) {
 
-    error_log("Question Fetch Error: " . $ex->getMessage());
+    error_log("Question Fetch Error: " . $e->getMessage());
 
     $databaseError = 'Unable to load questions and answers.';
     $answerQuery = null;
+    $answerFetchError = true;
 }
 
+$rangeStart = $filteredQuestionCount > 0 ? (($pageNumber - 1) * $perPage) + 1 : 0;
+$rangeEnd = min($filteredQuestionCount, $pageNumber * $perPage);
+
 ?>
-
-
 <!DOCTYPE html>
 <html lang="en">
 
@@ -572,6 +686,91 @@ body[data-theme="dark"] .answer-container {
     font-size: 16px;
     line-height: 1.7;
     margin: 0;
+}
+
+/* =====================================
+   SEARCH AND FILTERS
+===================================== */
+
+.feed-filters {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(190px, 230px) auto auto;
+    gap: 12px;
+    margin-bottom: 14px;
+}
+
+.feed-filters input,
+.feed-filters select {
+    min-width: 0;
+    padding: 12px 14px;
+    color: var(--answer-text);
+    background: var(--answer-input);
+    border: 1px solid var(--answer-border);
+    border-radius: 9px;
+}
+
+.feed-filters input::placeholder {
+    color: var(--answer-muted);
+}
+
+.feed-filter-button {
+    padding: 11px 18px;
+    border: 0;
+    border-radius: 9px;
+    color: var(--text-on-brand);
+    background: var(--gradient-brand);
+    font-weight: 700;
+    cursor: pointer;
+    transition: var(--transition-fast);
+}
+
+.feed-filter-button:hover {
+    opacity: 0.9;
+}
+
+.feed-clear {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    padding: 10px 16px;
+    border: 1px solid var(--answer-border);
+    border-radius: 9px;
+    color: var(--answer-text);
+    background: var(--answer-card);
+    text-decoration: none;
+    font-weight: 700;
+}
+
+.feed-clear[hidden],
+.question-card[hidden],
+.empty-state[hidden] {
+    display: none;
+}
+
+.feed-meta-bar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    margin: 0 0 20px;
+}
+
+.feed-count {
+    display: inline-block;
+    padding: 9px 14px;
+    border: 1px solid var(--answer-border);
+    border-radius: 20px;
+    color: var(--answer-text);
+    background: var(--answer-soft);
+    font-size: 13px;
+    font-weight: 700;
+}
+
+.page-indicator {
+    color: var(--answer-muted);
+    font-size: 14px;
+    font-weight: 600;
 }
 
 /* =====================================
@@ -800,6 +999,77 @@ body[data-theme="dark"] .question-card {
 }
 
 /* =====================================
+   PAGINATION (REFERENCE PILL DESIGN WITH ROOT.CSS)
+===================================== */
+
+.pagination-nav {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: center;
+    gap: 10px;
+    margin-top: 28px;
+    padding: 16px 0 8px;
+}
+
+.page-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 42px;
+    height: 42px;
+    padding: 0 12px;
+    border-radius: 10px;
+    border: 1px solid transparent;
+    background: transparent;
+    color: var(--answer-text, var(--text-primary));
+    text-decoration: none;
+    font-family: var(--font-family-base);
+    font-size: 16px;
+    font-weight: 500;
+    transition: background 0.18s ease, color 0.18s ease, border-color 0.18s ease;
+}
+
+.page-btn:hover:not(.disabled):not(.active) {
+    background: var(--answer-soft, var(--surface-secondary));
+    color: var(--color-blue-800, #1c4d8d);
+}
+
+.page-btn.active {
+    background: rgba(73, 136, 196, 0.16);
+    color: var(--color-blue-800, #1c4d8d);
+    font-weight: 700;
+}
+
+.page-btn.nav-arrow {
+    color: var(--answer-muted, var(--text-secondary));
+}
+
+.page-btn.disabled {
+    opacity: 0.35;
+    pointer-events: none;
+}
+
+.page-ellipsis {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 32px;
+    height: 42px;
+    color: var(--answer-muted, var(--text-secondary));
+    font-size: 16px;
+    font-weight: 600;
+    letter-spacing: 1.5px;
+    user-select: none;
+}
+
+html[data-theme="dark"] .page-btn.active,
+body[data-theme="dark"] .page-btn.active {
+    background: rgba(189, 232, 245, 0.18);
+    color: var(--color-cyan-100, #bde8f5);
+}
+
+/* =====================================
    EMPTY STATE
 ===================================== */
 
@@ -874,6 +1144,10 @@ body[data-theme="dark"] .question-card {
         padding: 20px;
     }
 
+    .feed-filters {
+        grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    }
+
 }
 
 @media (max-width: 480px) {
@@ -897,6 +1171,17 @@ body[data-theme="dark"] .question-card {
 
     .question-card h3 {
         font-size: 18px;
+    }
+
+    .feed-filters {
+        grid-template-columns: 1fr;
+    }
+
+    .feed-filters input,
+    .feed-filters select,
+    .feed-filter-button,
+    .feed-clear {
+        width: 100%;
     }
 
     .answer-form button {
@@ -931,27 +1216,13 @@ body[data-theme="dark"] .question-card {
     <?php if (isset($_GET['success'])): ?>
 
         <div class="message <?= $_GET['success'] === 'approved' ? 'success' : 'review' ?>" role="status">
-<<<<<<< HEAD
-
             <?php if ($_GET['success'] === 'approved'): ?>
-
                 Your answer has been published successfully!
-
+            <?php elseif ($_GET['success'] === 'irrelevant'): ?>
+                Your answer does not address this question and was not submitted.
             <?php else: ?>
-
-                Your answer could not be automatically approved because it may be incorrect, irrelevant, or inappropriate. It has been forwarded to the administrator for review.
-
+                Your answer could not be confirmed as safe and relevant, so it was not published. The original submission is retained.
             <?php endif; ?>
-
-=======
->>>>>>> c6b1dfa2c9c2ce43f2ebd6c708cc3b1d260ab4cd
-        <?php if ($_GET['success'] === 'approved'): ?>
-            Your answer has been published successfully!
-        <?php elseif ($_GET['success'] === 'irrelevant'): ?>
-            Your answer does not address this question and was not submitted.
-        <?php else: ?>
-            Your answer could not be confirmed as safe and relevant, so it was not published. The original submission is retained.
-        <?php endif; ?>
         </div>
 
     <?php endif; ?>
@@ -959,10 +1230,10 @@ body[data-theme="dark"] .question-card {
     <?php if (is_array($answerValidationNotice)): ?>
         <div class="message <?= ($answerValidationNotice['result'] ?? '') === 'RELEVANT' ? 'success' : 'review' ?>" role="status">
             <strong>
-                Validation: <?= e($answerValidationNotice['result'] ?? 'REVIEW_REQUIRED') ?>
-                · <?= e($answerValidationNotice['category'] ?? 'Unknown') ?>
+                Validation: <?= e((string)($answerValidationNotice['result'] ?? 'REVIEW_REQUIRED')) ?>
+                · <?= e((string)($answerValidationNotice['category'] ?? 'Unknown')) ?>
             </strong>
-            <?= e($answerValidationNotice['reason'] ?? 'Moderator review is required.') ?>
+            <?= e((string)($answerValidationNotice['reason'] ?? 'Moderator review is required.')) ?>
         </div>
     <?php endif; ?>
 
@@ -1005,26 +1276,81 @@ body[data-theme="dark"] .question-card {
     <?php endif; ?>
 
 
+    <form class="feed-filters" method="get" action="answer.php" role="search">
+        <?php if ($selectedQuestionId !== null): ?>
+            <input
+                type="hidden"
+                name="question_id"
+                value="<?= e((string)$selectedQuestionId) ?>"
+            >
+        <?php endif; ?>
+
+        <input
+            type="search"
+            name="q"
+            id="question-search"
+            value="<?= htmlspecialchars($searchQuery, ENT_QUOTES, 'UTF-8') ?>"
+            placeholder="Search questions or answers by keyword..."
+            aria-label="Search questions or answers"
+        >
+
+        <select name="category" id="question-category" aria-label="Filter by category">
+            <option value="">All Categories</option>
+            <?php foreach ($categories as $category): ?>
+                <option
+                    value="<?= e($category) ?>"
+                    <?= $selectedCategory === $category ? 'selected' : '' ?>
+                >
+                    <?= e($category) ?>
+                </option>
+            <?php endforeach; ?>
+        </select>
+
+        <button class="feed-filter-button" type="submit">Search</button>
+        <a
+            class="feed-clear"
+            id="clear-feed-filters"
+            href="<?= e($clearFiltersUrl) ?>"
+            <?= $hasActiveFilters ? '' : 'hidden' ?>
+        >Clear</a>
+    </form>
+
+    <div class="feed-meta-bar">
+        <div class="feed-count" role="status">
+            Total <span id="visible-question-count"><?= e((string)$filteredQuestionCount) ?></span>
+            <?= $filteredQuestionCount === 1 ? 'question' : 'questions' ?>
+        </div>
+
+        <?php if ($filteredQuestionCount > 0): ?>
+            <div class="page-indicator">
+                Showing <?= e((string)$rangeStart) ?>–<?= e((string)$rangeEnd) ?> of <?= e((string)$filteredQuestionCount) ?>
+                (Page <?= e((string)$pageNumber) ?> of <?= e((string)$totalPages) ?>)
+            </div>
+        <?php endif; ?>
+    </div>
+
     <!-- DISPLAY QUESTIONS -->
+    <section id="question-feed">
     <?php if (count($questions) > 0): ?>
 
         <?php foreach ($questions as $question): ?>
 
             <article
                 class="question-card"
-                id="question-<?= e($question['id']) ?>"
+                id="question-<?= e((string)$question['id']) ?>"
+                data-category="<?= e((string)$question['category']) ?>"
             >
 
                 <h3>
-                    <?= e($question['question_title']) ?>
+                    <?= e((string)$question['question_title']) ?>
                 </h3>
 
                 <p class="question-description">
-                    <?= nl2br(e($question['question_description'])) ?>
+                    <?= nl2br(e((string)$question['question_description'])) ?>
                 </p>
 
                 <span class="category">
-                    <?= e($question['category']) ?>
+                    <?= e((string)$question['category']) ?>
                 </span>
 
 
@@ -1038,15 +1364,19 @@ body[data-theme="dark"] .question-card {
                     $answers = [];
 
                     if ($answerQuery !== null) {
+                        try {
+                            $answerQuery->execute([
+                                'question_id' => $question['id'],
+                            ]);
 
-                        $answerQuery->execute([
-                            'question_id' => $question['id'],
-                            'viewer_id' => $canAnswer ? (int)$currentUserId : 0,
-                        ]);
-
-                        $answers = $answerQuery->fetchAll(
-                            PDO::FETCH_ASSOC
-                        );
+                            $answers = $answerQuery->fetchAll(
+                                PDO::FETCH_ASSOC
+                            );
+                        } catch (PDOException $e) {
+                            error_log('Answer Fetch Error: ' . $e->getMessage());
+                            $answerFetchError = true;
+                            $answerQuery = null;
+                        }
 
                     }
 
@@ -1054,46 +1384,36 @@ body[data-theme="dark"] .question-card {
 
 
                     <!-- EXISTING ANSWERS -->
-                    <?php if (count($answers) > 0): ?>
+                    <?php if ($answerFetchError): ?>
+
+                        <p class="answer-meta" role="alert">
+                            Unable to load answers.
+                        </p>
+
+                    <?php elseif (count($answers) > 0): ?>
 
                         <?php foreach ($answers as $answer): ?>
 
                             <div class="answer-item">
 
-                                <?php if ($answer['publication_status'] !== 'APPROVED'): ?>
-                                    <div class="answer-meta">
-                                        Your answer is <?= ($answer['publication_status'] ?? '') === 'PENDING'
-                                            ? 'pending administrator review.'
-                                            : 'not published.' ?>
-                                    </div>
-                                <?php endif; ?>
-
-                                <p>
-                                    <?= nl2br(e($answer['answer_text'])) ?>
+                                <p class="answer-search-text">
+                                    <?= nl2br(e((string)$answer['answer_text'])) ?>
                                 </p>
-
-                                <?php if (!empty($answer['validation_result'])): ?>
-                                    <div class="answer-meta" role="status">
-                                        Validation: <?= e($answer['validation_result']) ?>
-                                        · <?= e($answer['validation_category']) ?>
-                                        — <?= e($answer['validation_reason']) ?>
-                                    </div>
-                                <?php endif; ?>
 
                                 <div class="answer-meta">
 
                                     <?php if (!empty($answer['author_name'])): ?>
 
-                                        <?= e($answer['author_name']) ?>
+                                        <?= e((string)$answer['author_name']) ?>
 
                                         <?php if (!empty($answer['author_department'])): ?>
-                                            · <?= e($answer['author_department']) ?>
+                                            · <?= e((string)$answer['author_department']) ?>
                                         <?php endif; ?>
 
                                     <?php else: ?>
 
                                         <?= (int)$answer['user_id'] > 0
-                                            ? 'Student #' . e($answer['user_id'])
+                                            ? 'Student #' . e((string)$answer['user_id'])
                                             : 'Answered publicly' ?>
 
                                     <?php endif; ?>
@@ -1135,7 +1455,25 @@ body[data-theme="dark"] .question-card {
                         <input
                             type="hidden"
                             name="question_id"
-                            value="<?= e($question['id']) ?>"
+                            value="<?= e((string)$question['id']) ?>"
+                        >
+
+                        <input
+                            type="hidden"
+                            name="page"
+                            value="<?= e((string)$pageNumber) ?>"
+                        >
+
+                        <input
+                            type="hidden"
+                            name="q"
+                            value="<?= htmlspecialchars($searchQuery, ENT_QUOTES, 'UTF-8') ?>"
+                        >
+
+                        <input
+                            type="hidden"
+                            name="category"
+                            value="<?= e($selectedCategory) ?>"
                         >
 
                         <?= csrf_field() ?>
@@ -1146,12 +1484,12 @@ body[data-theme="dark"] .question-card {
                             value="<?= e(moderationSubmissionToken('answer', (int)$question['id'])) ?>"
                         >
 
-                        <label for="answer-<?= e($question['id']) ?>">
+                        <label for="answer-<?= e((string)$question['id']) ?>">
                             Write Your Answer (up to 10,000 characters)
                         </label>
 
                         <textarea
-                            id="answer-<?= e($question['id']) ?>"
+                            id="answer-<?= e((string)$question['id']) ?>"
                             name="answer_text"
                             maxlength="10000"
                             placeholder="Type your answer here..."
@@ -1176,18 +1514,91 @@ body[data-theme="dark"] .question-card {
 
         <?php endforeach; ?>
 
-    <?php else: ?>
+    <?php endif; ?>
+    <div
+        class="empty-state"
+        id="question-empty-state"
+        <?= count($questions) > 0 || $databaseError !== '' ? 'hidden' : '' ?>
+    >
+        <h3>No matching questions or answers found</h3>
+        <p>Try a different keyword or category.</p>
+    </div>
+    </section>
 
-        <div class="empty-state">
 
-            <h3>No Questions Available</h3>
+    <!-- PAGINATION CONTROLS: < [1] 2 3 ... N > -->
+    <?php if ($filteredQuestionCount > 0): ?>
+        <?php
+        $pageItems = [];
 
-            <p>
-                There are no questions to answer right now.
-            </p>
+        if ($totalPages <= 8) {
+            for ($i = 1; $i <= $totalPages; $i++) {
+                $pageItems[] = $i;
+            }
+        } elseif ($pageNumber <= 5) {
+            $pageItems = [1, 2, 3, 4, 5, 6, 7, '...', $totalPages];
+        } elseif ($pageNumber >= $totalPages - 4) {
+            $pageItems = [
+                1,
+                '...',
+                $totalPages - 6,
+                $totalPages - 5,
+                $totalPages - 4,
+                $totalPages - 3,
+                $totalPages - 2,
+                $totalPages - 1,
+                $totalPages,
+            ];
+        } else {
+            $pageItems = [
+                1,
+                '...',
+                $pageNumber - 2,
+                $pageNumber - 1,
+                $pageNumber,
+                $pageNumber + 1,
+                $pageNumber + 2,
+                '...',
+                $totalPages,
+            ];
+        }
+        ?>
 
-        </div>
+        <nav class="pagination-nav" aria-label="Questions and answers pagination">
+            <a
+                class="page-btn nav-arrow <?= $pageNumber <= 1 ? 'disabled' : '' ?>"
+                href="<?= e($buildPageUrl(max(1, $pageNumber - 1))) ?>"
+                aria-label="Previous page"
+            >
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <polyline points="15 18 9 12 15 6"></polyline>
+                </svg>
+            </a>
 
+            <?php foreach ($pageItems as $item): ?>
+                <?php if ($item === '...'): ?>
+                    <span class="page-ellipsis" aria-hidden="true">&hellip;</span>
+                <?php else: ?>
+                    <a
+                        class="page-btn <?= (int)$item === $pageNumber ? 'active' : '' ?>"
+                        href="<?= e($buildPageUrl((int)$item)) ?>"
+                        <?= (int)$item === $pageNumber ? 'aria-current="page"' : '' ?>
+                    >
+                        <?= e((string)$item) ?>
+                    </a>
+                <?php endif; ?>
+            <?php endforeach; ?>
+
+            <a
+                class="page-btn nav-arrow <?= $pageNumber >= $totalPages ? 'disabled' : '' ?>"
+                href="<?= e($buildPageUrl(min($totalPages, $pageNumber + 1))) ?>"
+                aria-label="Next page"
+            >
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <polyline points="9 18 15 12 9 6"></polyline>
+                </svg>
+            </a>
+        </nav>
     <?php endif; ?>
 
 
@@ -1198,8 +1609,25 @@ body[data-theme="dark"] .question-card {
 
 </main>
 
-<?php include 'footer.php'; ?>
+<?php include __DIR__ . '/footer.php'; ?>
+
+<script>
+    const questionSearch = document.getElementById('question-search');
+    const questionCategory = document.getElementById('question-category');
+    const clearFeedFilters = document.getElementById('clear-feed-filters');
+
+    function syncClearButtonVisibility() {
+        clearFeedFilters.hidden =
+            questionSearch.value.trim() === '' && questionCategory.value === '';
+    }
+
+    questionSearch.addEventListener('input', syncClearButtonVisibility);
+    questionCategory.addEventListener('change', () => {
+        syncClearButtonVisibility();
+        questionCategory.form.submit();
+    });
+    syncClearButtonVisibility();
+</script>
 
 </body>
 </html>
-++5

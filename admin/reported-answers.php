@@ -6,6 +6,7 @@ require_admin();
 
 require_once __DIR__ . '/includes/db.php';
 require_once dirname(__DIR__) . '/includes/ai_helpers.php';
+require_once __DIR__ . '/includes/user-restrictions.php';
 
 /* -------------------------------------------------
    HELPER FUNCTION
@@ -55,6 +56,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         ? $_POST['report_status']
         : '';
 
+    $action = is_string($_POST['action'] ?? null)
+        ? $_POST['action']
+        : '';
+
     $adminNote = is_string($_POST['admin_note'] ?? null)
         ? trim($_POST['admin_note'])
         : '';
@@ -67,6 +72,43 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             !hash_equals($_SESSION['csrf_token'], $token)
         ) {
             throw new RuntimeException('Invalid request. Please refresh the page.');
+        }
+
+        if ($action === 'restrict_user') {
+            if ($reportId === false) {
+                throw new RuntimeException('Invalid report ID.');
+            }
+
+            $restrictionResult = restrict_user_from_record(
+                $pdo,
+                'reported_answer',
+                (int)$reportId
+            );
+            $_SESSION['report_message'] = $restrictionResult[1];
+
+            $redirectParams = [];
+            $returnSearch = is_string($_POST['return_search'] ?? null)
+                ? trim($_POST['return_search'])
+                : '';
+            $returnStatus = is_string($_POST['return_status'] ?? null)
+                ? $_POST['return_status']
+                : '';
+
+            if ($returnSearch !== '') {
+                $redirectParams['search'] = $returnSearch;
+            }
+
+            if (in_array($returnStatus, $allowedStatuses, true)) {
+                $redirectParams['status'] = $returnStatus;
+            }
+
+            $redirectUrl = 'reported-answers.php';
+            if ($redirectParams !== []) {
+                $redirectUrl .= '?' . http_build_query($redirectParams);
+            }
+
+            header('Location: ' . $redirectUrl);
+            exit;
         }
 
         if (
@@ -108,7 +150,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         if ($newStatus === 'resolved') {
 
             $answerStmt = $pdo->prepare(
-                "SELECT id, question_id, status
+                "SELECT id, question_id, publication_status
                  FROM answers
                  WHERE id = :id
                  FOR UPDATE"
@@ -129,11 +171,11 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                  * already hidden.
                  */
 
-                if ($answer['status'] !== 'Hidden') {
+                if ($answer['publication_status'] !== 'REJECTED') {
 
                     $hideStmt = $pdo->prepare(
                         "UPDATE answers
-                         SET status = 'Hidden'
+                         SET publication_status = 'REJECTED'
                          WHERE id = :id"
                     );
 
@@ -161,7 +203,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                                SELECT 1
                                FROM answers
                                WHERE question_id = :question_id
-                                 AND status = 'Published'
+                                 AND publication_status = 'APPROVED'
                            )"
                     );
 
@@ -304,6 +346,17 @@ if (!in_array($statusFilter, $allowedStatuses, true)) {
     $statusFilter = '';
 }
 
+$page = filter_var($_GET['page'] ?? null, FILTER_VALIDATE_INT);
+$page = ($page && $page > 0) ? $page : 1;
+$allowedPageSizes = [10, 25, 50, 100];
+$requestedPageSize = filter_var(
+    $_GET['per_page'] ?? null,
+    FILTER_VALIDATE_INT
+);
+$perPage = in_array($requestedPageSize, $allowedPageSizes, true)
+    ? $requestedPageSize
+    : 10;
+
 /* -------------------------------------------------
    SUMMARY COUNTS
 ------------------------------------------------- */
@@ -346,15 +399,19 @@ $sql = "
 
         a.answer_text,
         a.question_id,
-        a.status AS answer_status,
+        a.publication_status AS answer_status,
 
         q.question_title,
 
         reporter.full_name AS reporter_name,
         reporter.email AS reporter_email,
 
+        author.user_id AS author_user_id,
         author.full_name AS author_name,
         author.email AS author_email,
+        author.department AS author_department,
+        author.role AS author_role,
+        author.status AS author_status,
 
         ai.ai_decision,
         ai.publication_status AS ai_publication_status,
@@ -435,8 +492,17 @@ if ($statusFilter !== '') {
     $params[':status'] = $statusFilter;
 }
 
+$countSql = 'SELECT COUNT(*) FROM (' . $sql . ') filtered_reports';
+$countStmt = $pdo->prepare($countSql);
+$countStmt->execute($params);
+$totalFilteredReports = (int)$countStmt->fetchColumn();
+$totalPages = max(1, (int)ceil($totalFilteredReports / $perPage));
+$page = min($page, $totalPages);
+$offset = ($page - 1) * $perPage;
+
 $sql .= "
     ORDER BY ra.reported_at DESC, ra.id DESC
+    LIMIT $perPage OFFSET $offset
 ";
 
 $stmt = $pdo->prepare($sql);
@@ -470,6 +536,132 @@ $reports = $stmt->fetchAll(PDO::FETCH_ASSOC);
     <link rel="stylesheet" href="../assets/css/root.css">
     <link rel="stylesheet" href="../assets/css/admin.css">
     <link rel="stylesheet" href="../assets/css/reported-answers.css">
+
+    <style>
+        .user-action-buttons {
+            display: flex;
+            align-items: center;
+            gap: 7px;
+        }
+
+        .user-action-buttons button {
+            width: 34px;
+            height: 34px;
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            border: 1px solid var(--border-default);
+            border-radius: var(--radius-sm);
+            background: var(--bg-surface);
+            color: var(--color-primary);
+            transition: background var(--transition-fast), border-color var(--transition-fast), transform var(--transition-fast);
+        }
+
+        .user-action-buttons .restrict-user-btn {
+            color: var(--color-danger);
+        }
+
+        .user-action-buttons button:hover:not(:disabled) {
+            border-color: var(--border-strong);
+            background: var(--bg-surface-muted);
+            transform: translateY(-1px);
+        }
+
+        .user-action-buttons button:disabled {
+            cursor: not-allowed;
+            opacity: 0.55;
+        }
+
+        #userDetailsModal .modal-content,
+        #userRestrictionModal .modal-content {
+            overflow: hidden;
+            border: 1px solid var(--border-default);
+            border-radius: var(--radius-lg);
+            background: #fff;
+            box-shadow: var(--shadow-lg);
+        }
+
+        #userDetailsModal .modal-header,
+        #userRestrictionModal .modal-header {
+            padding: 22px 24px 16px;
+            border-bottom: 1px solid var(--border-default);
+        }
+
+        #userDetailsModal .modal-title,
+        #userRestrictionModal .modal-title {
+            color: var(--text-primary);
+            font-size: 19px;
+            font-weight: 700;
+        }
+
+        #userDetailsModal .modal-body,
+        #userRestrictionModal .modal-body {
+            padding: 20px 24px 24px;
+            color: var(--text-secondary);
+        }
+
+        .user-detail-row {
+            display: flex;
+            justify-content: space-between;
+            gap: 18px;
+            padding: 11px 0;
+            border-bottom: 1px solid var(--border-default);
+        }
+
+        .user-detail-row:first-child {
+            padding-top: 0;
+        }
+
+        .user-detail-row:last-child {
+            padding-bottom: 0;
+            border-bottom: 0;
+        }
+
+        .user-detail-row strong {
+            color: var(--text-primary);
+            font-weight: 650;
+        }
+
+        .user-detail-row span {
+            text-align: right;
+            overflow-wrap: anywhere;
+        }
+
+        #userRestrictionModal .modal-footer {
+            padding: 16px 24px 22px;
+            border-top: 0;
+        }
+
+        @media (max-width: 575.98px) {
+            #userDetailsModal .modal-header,
+            #userRestrictionModal .modal-header {
+                padding: 18px 18px 14px;
+            }
+
+            #userDetailsModal .modal-body,
+            #userRestrictionModal .modal-body {
+                padding: 18px;
+            }
+
+            #userRestrictionModal .modal-footer {
+                padding: 12px 18px 18px;
+            }
+        }
+    </style>
+    <style>
+        .admin-pagination { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:14px; padding:14px 18px; margin:0 0 18px; border:1px solid #e5e7eb; border-radius:0 0 10px 10px; background:#fff; box-shadow:0 4px 12px rgba(15,23,42,.06); }
+        .admin-pagination-left, .admin-page-controls, .admin-pagination-size { display:flex; align-items:center; gap:10px; }
+        .admin-pagination-left { flex-wrap:wrap; color:#475569; font-size:.9rem; }
+        .admin-pagination-size { margin:0; font-weight:600; white-space:nowrap; }
+        .admin-pagination-size select { min-width:72px; padding:6px 28px 6px 10px; border:1px solid #cbd5e1; border-radius:6px; background:#fff; color:#1e293b; }
+        .admin-pagination-summary { white-space:nowrap; }
+        .admin-page-controls { justify-content:flex-end; gap:7px; }
+        .admin-pagination-link { display:inline-flex; min-width:40px; min-height:36px; align-items:center; justify-content:center; padding:6px 12px; border:1px solid #dbe2ea; border-radius:6px; background:#fff; color:#334155; font-size:.9rem; font-weight:600; text-decoration:none; }
+        .admin-pagination-link:hover { border-color:#94a3b8; color:#0f172a; }
+        .admin-pagination-link.is-current { border-color:#2563eb; background:#2563eb; color:#fff; }
+        .admin-pagination-link.is-disabled { background:#f8fafc; color:#94a3b8; cursor:not-allowed; opacity:.7; }
+        @media (max-width:575.98px) { .admin-pagination { align-items:stretch; padding:12px; } .admin-pagination-left { align-items:flex-start; flex-direction:column; gap:8px; } .admin-pagination-summary { white-space:normal; } .admin-page-controls { justify-content:space-between; } }
+    </style>
 
 </head>
 
@@ -569,6 +761,7 @@ $reports = $stmt->fetchAll(PDO::FETCH_ASSOC);
         <div class="report-toolbar">
 
             <form method="GET" class="report-filter-form">
+                <input type="hidden" name="per_page" value="<?= e($perPage) ?>">
 
                 <input
                     type="text"
@@ -619,7 +812,7 @@ $reports = $stmt->fetchAll(PDO::FETCH_ASSOC);
                 <h3>Reported Answers List</h3>
 
                 <span>
-                    <?= e(count($reports)) ?> reports found
+                    <?= e($totalFilteredReports) ?> reports found
                 </span>
 
             </div>
@@ -638,6 +831,7 @@ $reports = $stmt->fetchAll(PDO::FETCH_ASSOC);
                             <th>Reason</th>
                             <th>Reported Date</th>
                             <th>Status</th>
+                            <th>User Actions</th>
                             <th>Action</th>
 
                         </tr>
@@ -657,7 +851,6 @@ $reports = $stmt->fetchAll(PDO::FETCH_ASSOC);
                                 </td>
 
                                 <td>
-
                                     #<?= e($report['answer_id']) ?>
 
                                     <?php if (!empty($report['answer_status'])): ?>
@@ -727,6 +920,44 @@ $reports = $stmt->fetchAll(PDO::FETCH_ASSOC);
 
                                 <td>
 
+                                    <?php if (!empty($report['author_user_id'])): ?>
+                                        <div class="user-action-buttons">
+                                            <button
+                                                type="button"
+                                                class="user-details-trigger"
+                                                title="View User Details"
+                                                aria-label="View user details"
+                                                data-name="<?= e($report['author_name']) ?>"
+                                                data-email="<?= e($report['author_email']) ?>"
+                                                data-role="<?= e($report['author_role']) ?>"
+                                                data-department="<?= e($report['author_department']) ?>"
+                                                data-phone="Not available"
+                                                data-user-id="<?= e($report['author_user_id']) ?>"
+                                                data-status="<?= e($report['author_status']) ?>"
+                                            >
+                                                <i class="bi bi-eye"></i>
+                                            </button>
+                                            <button
+                                                type="button"
+                                                class="restrict-user-btn"
+                                                title="<?= $report['author_status'] !== 'active' ? 'User already blocked' : ($report['author_role'] === 'admin' ? 'Administrator accounts cannot be restricted' : 'Restrict User') ?>"
+                                                aria-label="<?= $report['author_status'] !== 'active' ? 'User already blocked' : ($report['author_role'] === 'admin' ? 'Administrator account restriction unavailable' : 'Restrict User') ?>"
+                                                data-report-id="<?= e($report['report_id']) ?>"
+                                                data-name="<?= e($report['author_name']) ?>"
+                                                data-email="<?= e($report['author_email']) ?>"
+                                                <?= $report['author_status'] !== 'active' || $report['author_role'] === 'admin' || strcasecmp((string)$report['author_email'], (string)($_SESSION['admin_email'] ?? '')) === 0 ? 'disabled' : '' ?>
+                                            >
+                                                <i class="bi bi-person-slash"></i>
+                                            </button>
+                                        </div>
+                                    <?php else: ?>
+                                        <span class="text-muted">Unavailable</span>
+                                    <?php endif; ?>
+
+                                </td>
+
+                                <td>
+
                                     <button
                                         type="button"
                                         class="view-report-btn"
@@ -780,7 +1011,7 @@ $reports = $stmt->fetchAll(PDO::FETCH_ASSOC);
 
                         <tr>
 
-                            <td colspan="7" class="empty-message">
+                            <td colspan="8" class="empty-message">
 
                                 <i class="bi bi-inbox"></i>
 
@@ -798,6 +1029,39 @@ $reports = $stmt->fetchAll(PDO::FETCH_ASSOC);
 
             </div>
 
+            <div class="admin-pagination">
+                <div class="admin-pagination-left">
+                    <form method="GET" class="admin-pagination-size">
+                        <input type="hidden" name="search" value="<?= e($search) ?>">
+                        <input type="hidden" name="status" value="<?= e($statusFilter) ?>">
+                        <label for="reportedAnswersPerPage">Rows per page:</label>
+                        <select id="reportedAnswersPerPage" name="per_page" onchange="this.form.submit()">
+                            <?php foreach ($allowedPageSizes as $pageSize): ?>
+                                <option value="<?= e($pageSize) ?>" <?= $perPage === $pageSize ? 'selected' : '' ?>><?= e($pageSize) ?></option>
+                            <?php endforeach; ?>
+                        </select>
+                    </form>
+                    <span class="admin-pagination-summary">
+                        Showing <?= $totalFilteredReports > 0 ? e($offset + 1) : 0 ?>
+                        to <?= e(min($offset + $perPage, $totalFilteredReports)) ?>
+                        of <?= e($totalFilteredReports) ?> entries
+                    </span>
+                </div>
+                <nav class="admin-page-controls" aria-label="Reported answer pagination">
+                    <?php if ($page > 1): ?>
+                        <a class="admin-pagination-link" href="?<?= e(http_build_query(['search' => $search, 'status' => $statusFilter, 'per_page' => $perPage, 'page' => $page - 1])) ?>">Previous</a>
+                    <?php else: ?>
+                        <span class="admin-pagination-link is-disabled" aria-disabled="true">Previous</span>
+                    <?php endif; ?>
+                    <span class="admin-pagination-link is-current" aria-current="page"><?= e($page) ?> / <?= e($totalPages) ?></span>
+                    <?php if ($page < $totalPages): ?>
+                        <a class="admin-pagination-link" href="?<?= e(http_build_query(['search' => $search, 'status' => $statusFilter, 'per_page' => $perPage, 'page' => $page + 1])) ?>">Next</a>
+                    <?php else: ?>
+                        <span class="admin-pagination-link is-disabled" aria-disabled="true">Next</span>
+                    <?php endif; ?>
+                </nav>
+            </div>
+
         </div>
 
     </main>
@@ -805,6 +1069,53 @@ $reports = $stmt->fetchAll(PDO::FETCH_ASSOC);
 </div>
 
 <!-- REPORT DETAILS MODAL -->
+
+<div class="modal fade" id="userDetailsModal" tabindex="-1" aria-labelledby="userDetailsTitle" aria-hidden="true">
+    <div class="modal-dialog modal-dialog-centered">
+        <div class="modal-content">
+            <div class="modal-header">
+                <h5 class="modal-title" id="userDetailsTitle">User Details</h5>
+                <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+            </div>
+            <div class="modal-body">
+                <div class="user-detail-row"><strong>Name</strong><span id="userDetailsName"></span></div>
+                <div class="user-detail-row"><strong>User ID</strong><span id="userDetailsId"></span></div>
+                <div class="user-detail-row"><strong>Email</strong><span id="userDetailsEmail"></span></div>
+                <div class="user-detail-row"><strong>Role</strong><span id="userDetailsRole"></span></div>
+                <div class="user-detail-row"><strong>Department</strong><span id="userDetailsDepartment"></span></div>
+                <div class="user-detail-row"><strong>Phone</strong><span id="userDetailsPhone">Not available</span></div>
+                <div class="user-detail-row"><strong>Account Status</strong><span id="userDetailsStatus"></span></div>
+            </div>
+        </div>
+    </div>
+</div>
+
+<div class="modal fade" id="userRestrictionModal" tabindex="-1" aria-labelledby="userRestrictionTitle" aria-hidden="true">
+    <div class="modal-dialog modal-dialog-centered">
+        <div class="modal-content">
+            <form method="POST" id="userRestrictionForm">
+                <div class="modal-header">
+                    <h5 class="modal-title" id="userRestrictionTitle">Restrict User</h5>
+                    <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+                </div>
+                <div class="modal-body">
+                    <p class="mb-1"><strong id="restrictionUserName"></strong></p>
+                    <p class="mb-0" id="restrictionUserEmail"></p>
+                    <p class="mt-3 mb-0">Are you sure you want to restrict this user's account? The user will no longer be able to access their account.</p>
+                </div>
+                <div class="modal-footer">
+                    <input type="hidden" name="csrf_token" value="<?= e($_SESSION['csrf_token']) ?>">
+                    <input type="hidden" name="report_id" id="restrictionReportId">
+                    <input type="hidden" name="action" value="restrict_user">
+                    <input type="hidden" name="return_search" value="<?= e($search) ?>">
+                    <input type="hidden" name="return_status" value="<?= e($statusFilter) ?>">
+                    <button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal">Cancel</button>
+                    <button type="submit" class="btn btn-danger" id="restrictionSubmit">Restrict User</button>
+                </div>
+            </form>
+        </div>
+    </div>
+</div>
 
 <div
     class="modal fade"
@@ -1116,6 +1427,49 @@ $reports = $stmt->fetchAll(PDO::FETCH_ASSOC);
 <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.8/dist/js/bootstrap.bundle.min.js"></script>
 
 <script src="../assets/js/admin.js"></script>
+
+<script>
+document.addEventListener('DOMContentLoaded', function () {
+    const detailsModal = document.getElementById('userDetailsModal');
+    const restrictionModal = document.getElementById('userRestrictionModal');
+    const restrictionForm = document.getElementById('userRestrictionForm');
+    const restrictionSubmit = document.getElementById('restrictionSubmit');
+
+    document.querySelectorAll('.user-details-trigger').forEach(function (button) {
+        button.addEventListener('click', function () {
+            document.getElementById('userDetailsName').textContent = button.dataset.name || 'Not available';
+            document.getElementById('userDetailsEmail').textContent = button.dataset.email || 'Not available';
+            document.getElementById('userDetailsRole').textContent = button.dataset.role || 'Not available';
+            document.getElementById('userDetailsDepartment').textContent = button.dataset.department || 'Not available';
+            document.getElementById('userDetailsPhone').textContent = button.dataset.phone || 'Not available';
+            document.getElementById('userDetailsId').textContent = button.dataset.userId || 'Not available';
+            document.getElementById('userDetailsStatus').textContent = button.dataset.status || 'Not available';
+            window.bootstrap.Modal.getOrCreateInstance(detailsModal).show();
+        });
+    });
+
+    document.querySelectorAll('.restrict-user-btn:not(:disabled)').forEach(function (button) {
+        button.addEventListener('click', function () {
+            document.getElementById('restrictionUserName').textContent = button.dataset.name || '';
+            document.getElementById('restrictionUserEmail').textContent = button.dataset.email || '';
+            restrictionSubmit.disabled = false;
+            document.getElementById('restrictionReportId').value = button.dataset.reportId || '';
+            restrictionSubmit.textContent = 'Restrict User';
+            window.bootstrap.Modal.getOrCreateInstance(restrictionModal).show();
+        });
+    });
+
+    restrictionForm.addEventListener('submit', function (event) {
+        if (restrictionSubmit.disabled) {
+            event.preventDefault();
+            return;
+        }
+
+        restrictionSubmit.disabled = true;
+        restrictionSubmit.textContent = 'Processing...';
+    });
+});
+</script>
 
 <!-- MODAL JAVASCRIPT -->
 

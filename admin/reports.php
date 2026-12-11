@@ -140,14 +140,17 @@ if (!in_array($priority, $allowedPriorities, true)) {
     $priority = '';
 }
 
-$page = filter_var(
-    $_GET['page'] ?? 1,
-    FILTER_VALIDATE_INT
-);
-
+$page = filter_var($_GET['page'] ?? null, FILTER_VALIDATE_INT);
 $page = ($page && $page > 0) ? $page : 1;
 
-$perPage = 10;
+$allowedPageSizes = [10, 25, 50, 100];
+$requestedPageSize = filter_var(
+    $_GET['per_page'] ?? null,
+    FILTER_VALIDATE_INT
+);
+$perPage = in_array($requestedPageSize, $allowedPageSizes, true)
+    ? $requestedPageSize
+    : 10;
 
 /* =========================================
    STATISTICS
@@ -258,7 +261,9 @@ $reportsSql = "
 
         u.full_name,
         u.email,
-        u.department
+        u.department,
+        u.role,
+        u.status AS user_status
 
     FROM user_reports ur
 
@@ -275,7 +280,8 @@ $reportsSql = "
             WHEN 'Dismissed' THEN 4
             ELSE 5
         END,
-        ur.created_at DESC
+        ur.created_at DESC,
+        ur.report_id DESC
 
     LIMIT $perPage OFFSET $offset
 ";
@@ -511,6 +517,33 @@ $reports = $reportsStmt->fetchAll(PDO::FETCH_ASSOC);
             background: #d7e6fa;
         }
 
+        .user-action-buttons {
+            display: flex;
+            align-items: center;
+            gap: 7px;
+        }
+
+        .user-action-buttons button {
+            width: 34px;
+            height: 34px;
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            border: 1px solid var(--border-default);
+            border-radius: var(--radius-sm);
+            background: var(--bg-surface);
+            color: var(--color-primary);
+        }
+
+        .user-action-buttons .restrict-user-btn {
+            color: var(--color-danger);
+        }
+
+        .user-action-buttons button:disabled {
+            cursor: not-allowed;
+            opacity: 0.55;
+        }
+
         /* PAGINATION */
 
         .report-pagination {
@@ -679,6 +712,20 @@ $reports = $reportsStmt->fetchAll(PDO::FETCH_ASSOC);
         }
 
     </style>
+    <style>
+        .admin-pagination { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:14px; padding:14px 18px; margin:0 0 18px; border:1px solid #e5e7eb; border-radius:0 0 10px 10px; background:#fff; box-shadow:0 4px 12px rgba(15,23,42,.06); }
+        .admin-pagination-left, .admin-page-controls, .admin-pagination-size { display:flex; align-items:center; gap:10px; }
+        .admin-pagination-left { flex-wrap:wrap; color:#475569; font-size:.9rem; }
+        .admin-pagination-size { margin:0; font-weight:600; white-space:nowrap; }
+        .admin-pagination-size select { min-width:72px; padding:6px 28px 6px 10px; border:1px solid #cbd5e1; border-radius:6px; background:#fff; color:#1e293b; }
+        .admin-pagination-summary { white-space:nowrap; }
+        .admin-page-controls { justify-content:flex-end; gap:7px; }
+        .admin-pagination-link { display:inline-flex; min-width:40px; min-height:36px; align-items:center; justify-content:center; padding:6px 12px; border:1px solid #dbe2ea; border-radius:6px; background:#fff; color:#334155; font-size:.9rem; font-weight:600; text-decoration:none; }
+        .admin-pagination-link:hover { border-color:#94a3b8; color:#0f172a; }
+        .admin-pagination-link.is-current { border-color:#2563eb; background:#2563eb; color:#fff; }
+        .admin-pagination-link.is-disabled { background:#f8fafc; color:#94a3b8; cursor:not-allowed; opacity:.7; }
+        @media (max-width:575.98px) { .admin-pagination { align-items:stretch; padding:12px; } .admin-pagination-left { align-items:flex-start; flex-direction:column; gap:8px; } .admin-pagination-summary { white-space:normal; } .admin-page-controls { justify-content:space-between; } }
+    </style>
 
 </head>
 
@@ -810,6 +857,7 @@ $reports = $reportsStmt->fetchAll(PDO::FETCH_ASSOC);
             <!-- FILTERS -->
 
             <form method="GET" class="report-filter-bar">
+                <input type="hidden" name="per_page" value="<?= e($perPage) ?>">
 
                 <input
                     type="search"
@@ -878,6 +926,7 @@ $reports = $reportsStmt->fetchAll(PDO::FETCH_ASSOC);
                             <th>Priority</th>
                             <th>Submitted Date</th>
                             <th>Status</th>
+                            <th>User Actions</th>
                             <th>Action</th>
                         </tr>
 
@@ -959,6 +1008,34 @@ $reports = $reportsStmt->fetchAll(PDO::FETCH_ASSOC);
                                 </td>
 
                                 <td>
+                                    <div class="user-action-buttons">
+                                        <button
+                                            type="button"
+                                            class="reporter-details-trigger"
+                                            title="View report submitter details"
+                                            aria-label="View report submitter details"
+                                            data-name="<?= e($report['full_name']) ?>"
+                                            data-email="<?= e($report['email']) ?>"
+                                            data-role="<?= e($report['role']) ?>"
+                                            data-department="<?= e($report['department']) ?>"
+                                            data-status="<?= e($report['user_status']) ?>"
+                                            data-user-id="<?= e($report['user_id']) ?>"
+                                        >
+                                            <i class="bi bi-eye"></i>
+                                        </button>
+                                        <button
+                                            type="button"
+                                            class="restrict-user-btn"
+                                            disabled
+                                            title="This issue report does not identify a reported account"
+                                            aria-label="Restriction unavailable: no reported account is linked to this report"
+                                        >
+                                            <i class="bi bi-person-slash"></i>
+                                        </button>
+                                    </div>
+                                </td>
+
+                                <td>
 
                                     <button
                                         type="button"
@@ -998,7 +1075,7 @@ $reports = $reportsStmt->fetchAll(PDO::FETCH_ASSOC);
 
                         <tr>
 
-                            <td colspan="8" class="text-center py-5">
+                            <td colspan="9" class="text-center py-5">
 
                                 <i class="bi bi-inbox fs-2 text-secondary"></i>
 
@@ -1018,36 +1095,69 @@ $reports = $reportsStmt->fetchAll(PDO::FETCH_ASSOC);
 
             </div>
 
-            <!-- PAGINATION -->
-
-            <?php if ($totalPages > 1): ?>
-
-                <div class="report-pagination">
-
-                    <?php for ($i = 1; $i <= $totalPages; $i++): ?>
-
-                        <a
-                            href="?<?= e(http_build_query([
-                                'search' => $search,
-                                'status' => $status,
-                                'priority' => $priority,
-                                'page' => $i
-                            ])) ?>"
-                            class="<?= $page === $i ? 'active' : '' ?>"
-                        >
-                            <?= e($i) ?>
-                        </a>
-
-                    <?php endfor; ?>
-
+            <div class="admin-pagination">
+                <div class="admin-pagination-left">
+                    <form method="GET" class="admin-pagination-size">
+                        <input type="hidden" name="search" value="<?= e($search) ?>">
+                        <input type="hidden" name="status" value="<?= e($status) ?>">
+                        <input type="hidden" name="priority" value="<?= e($priority) ?>">
+                        <label for="reportsPerPage">Rows per page:</label>
+                        <select id="reportsPerPage" name="per_page" onchange="this.form.submit()">
+                            <?php foreach ($allowedPageSizes as $pageSize): ?>
+                                <option value="<?= e($pageSize) ?>" <?= $perPage === $pageSize ? 'selected' : '' ?>><?= e($pageSize) ?></option>
+                            <?php endforeach; ?>
+                        </select>
+                    </form>
+                    <span class="admin-pagination-summary">
+                        Showing <?= $totalFilteredReports > 0 ? e($offset + 1) : 0 ?>
+                        to <?= e(min($offset + $perPage, $totalFilteredReports)) ?>
+                        of <?= e($totalFilteredReports) ?> entries
+                    </span>
                 </div>
-
-            <?php endif; ?>
+                <nav class="admin-page-controls" aria-label="Report table pagination">
+                    <?php if ($page > 1): ?>
+                        <a class="admin-pagination-link" href="?<?= e(http_build_query(['search' => $search, 'status' => $status, 'priority' => $priority, 'per_page' => $perPage, 'page' => $page - 1])) ?>">Previous</a>
+                    <?php else: ?>
+                        <span class="admin-pagination-link is-disabled" aria-disabled="true">Previous</span>
+                    <?php endif; ?>
+                    <span class="admin-pagination-link is-current" aria-current="page"><?= e($page) ?> / <?= e($totalPages) ?></span>
+                    <?php if ($page < $totalPages): ?>
+                        <a class="admin-pagination-link" href="?<?= e(http_build_query(['search' => $search, 'status' => $status, 'priority' => $priority, 'per_page' => $perPage, 'page' => $page + 1])) ?>">Next</a>
+                    <?php else: ?>
+                        <span class="admin-pagination-link is-disabled" aria-disabled="true">Next</span>
+                    <?php endif; ?>
+                </nav>
+            </div>
 
         </section>
 
     </main>
 
+</div>
+
+<div class="modal fade" id="reporterDetailsModal" tabindex="-1" aria-labelledby="reporterDetailsTitle" aria-hidden="true">
+    <div class="modal-dialog modal-dialog-centered">
+        <div class="modal-content">
+            <div class="modal-header">
+                <h5 class="modal-title" id="reporterDetailsTitle">Report Submitter Details</h5>
+                <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+            </div>
+            <div class="modal-body">
+                <div class="report-detail-label">Name</div>
+                <div class="report-detail-value" id="reporterDetailsName"></div>
+                <div class="report-detail-label">User ID</div>
+                <div class="report-detail-value" id="reporterDetailsId"></div>
+                <div class="report-detail-label">Email</div>
+                <div class="report-detail-value" id="reporterDetailsEmail"></div>
+                <div class="report-detail-label">Role</div>
+                <div class="report-detail-value" id="reporterDetailsRole"></div>
+                <div class="report-detail-label">Department</div>
+                <div class="report-detail-value" id="reporterDetailsDepartment"></div>
+                <div class="report-detail-label">Account Status</div>
+                <div class="report-detail-value" id="reporterDetailsStatus"></div>
+            </div>
+        </div>
+    </div>
 </div>
 
 <!-- =====================================
@@ -1277,6 +1387,19 @@ $reports = $reportsStmt->fetchAll(PDO::FETCH_ASSOC);
 ========================================= */
 
 const reportModal = document.getElementById('reportModal');
+const reporterDetailsModal = document.getElementById('reporterDetailsModal');
+
+document.querySelectorAll('.reporter-details-trigger').forEach(function (button) {
+    button.addEventListener('click', function () {
+        document.getElementById('reporterDetailsName').textContent = button.dataset.name || 'Not available';
+        document.getElementById('reporterDetailsId').textContent = button.dataset.userId || 'Not available';
+        document.getElementById('reporterDetailsEmail').textContent = button.dataset.email || 'Not available';
+        document.getElementById('reporterDetailsRole').textContent = button.dataset.role || 'Not available';
+        document.getElementById('reporterDetailsDepartment').textContent = button.dataset.department || 'Not available';
+        document.getElementById('reporterDetailsStatus').textContent = button.dataset.status || 'Not available';
+        bootstrap.Modal.getOrCreateInstance(reporterDetailsModal).show();
+    });
+});
 
 reportModal.addEventListener('show.bs.modal', function (event) {
 

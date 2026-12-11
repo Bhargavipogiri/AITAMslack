@@ -2,25 +2,53 @@
 <?php
 $developers = [
     [
-        "name" => "Developer One",
+        "name" => "BHARGAVI POGIRI",
         "role" => "Full Stack Developer",
-        "photo" => "https://media.istockphoto.com/id/1437816897/photo/business-woman-manager-or-human-resources-portrait-for-career-success-company-we-are-hiring.jpg?s=612x612&w=0&k=20&c=tyLvtzutRh22j9GqSGI33Z4HpIwv9vL_MZw_xOE19NQ=",
+        "photo" => "assets\images\default-avatar.svg",
         "description" => "Responsible for frontend development, backend functionality and database management.",
-        "linkedin" => "https://www.linkedin.com/in/your-profile-1/"
+        "linkedin" => "https://www.linkedin.com/in/bhargavi-pogiri-891522341/"
     ],
     [
-        "name" => "Developer Two",
+        "name" => "LOKESH KONNA",
         "role" => "Frontend Developer",
-        "photo" => "https://i.pinimg.com/1200x/8c/d2/8a/8cd28a5e72c45fb4b9695fdde3722ede.jpg",
+        "photo" => "assets\images\linkedinprofile.png",
         "description" => "Responsible for designing responsive interfaces and improving user experience.",
-        "linkedin" => "https://www.linkedin.com/in/your-profile-2/"
+        "linkedin" => "https://www.linkedin.com/in/lokeshkonna/"
     ],
     [
-        "name" => "Developer Three",
+        "name" => "YAJNESWARARAO PUVVALA",
         "role" => "Backend Developer",
-        "photo" => "https://i.etsystatic.com/31548528/r/il/ffde13/5804742914/il_fullxfull.5804742914_ap2d.jpg",
+        "photo" => "assets\images\default-avatar.svg",
         "description" => "Responsible for PHP development, database integration and application security.",
-        "linkedin" => "https://www.linkedin.com/in/your-profile-3/"
+        "linkedin" => "https://www.linkedin.com/in/yajneswara-rao-87500934a/"
+    ],
+    [
+        "name" => "PURNACHANDRARAO PONDURU",
+        "role" => "Team Lead & Backend Developer",
+        "photo" => "assets\images\purna.jpg",
+        "description" => "Responsible for PHP development, database integration and application security.",
+        "linkedin" => "https://www.linkedin.com/in/purnachandrarao-ponduru-46500b34a/"
+    ],
+    [
+        "name" => "POOJITHA VAKADA",
+        "role" => "Backend Developer",
+        "photo" => "assets\images\default-avatar.svg",
+        "description" => "Responsible for PHP development, database integration and application security.",
+        "linkedin" => "https://www.linkedin.com/in/poojitha-vakada-56651137a/"
+    ],
+    [
+        "name" => "JAHNAVI ARASAVELLI",
+        "role" => "Backend Developer",
+        "photo" => "assets\images\default-avatar.svg",
+        "description" => "Responsible for PHP development, database integration and application security.",
+        "linkedin" => "https://www.linkedin.com/in/jahnavi-arasavelli-b91a55349/"
+    ],
+    [
+        "name" => "KARAKAVALASA LEKHANAPRIYA",
+        "role" => "Backend Developer",
+        "photo" => "assets\images\default-avatar.svg",
+        "description" => "Responsible for PHP development, database integration and application security.",
+        "linkedin" => "https://www.linkedin.com/in/karakavalasa-lekhana-priya-36663b332/"
     ]
 ];
 ?>

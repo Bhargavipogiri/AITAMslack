@@ -1,6 +1,5 @@
-
 <?php
-session_start();
+require_once __DIR__ . '/includes/bootstrap.php';
 
 if (!isset($_SESSION['user_id'])) {
     header('Location: login.php');
@@ -17,8 +16,7 @@ if ($userId === false || $userId < 1) {
 if (empty($_SESSION['csrf_token'])) {
     $_SESSION['csrf_token'] = bin2hex(random_bytes(32));
 }
-
-require_once __DIR__ . '/config/db.php';
+$csrfToken = (string)$_SESSION['csrf_token'];
 
 try {
     $userStmt = $pdo->prepare(
@@ -47,7 +45,10 @@ $_SESSION['full_name'] = $user['full_name'];
 $_SESSION['email'] = $user['email'];
 $_SESSION['department'] = $user['department'];
 $_SESSION['role'] = $user['role'];
-$_SESSION['profile_image'] = $user['profile_image'] ?? '';
+$profileImage = $user['profile_image'] ?? null;
+$_SESSION['profile_image'] = is_string($profileImage) && trim($profileImage) !== ''
+    ? $profileImage
+    : null;
 
 $formatActivityDate = static function ($value): string {
     if (!is_string($value) || $value === '') {
@@ -137,8 +138,6 @@ try {
 
 /* =====================================
    FETCH MY ANSWERS
-   answers.status:
-   Published / Pending / Hidden
 ===================================== */
 
 try {
@@ -146,7 +145,7 @@ try {
         "SELECT
             a.id,
             a.answer_text,
-            a.publication_status,
+            COALESCE(a.publication_status, 'PENDING') AS publication_status,
             a.created_at,
             q.id AS question_id,
             q.question_title,
@@ -178,51 +177,7 @@ try {
     }
 
 } catch (PDOException $exception) {
-    try {
-        $answersStmt = $pdo->prepare(
-            "SELECT
-                a.id,
-                a.answer_text,
-                a.publication_status,
-                a.created_at,
-                q.id AS question_id,
-                q.title AS question_title,
-                q.body AS question_description,
-                c.name AS category
-             FROM answers a
-             INNER JOIN questions q ON q.id = a.question_id
-             LEFT JOIN categories c ON c.id = q.category_id
-             WHERE a.user_id = :user_id
-             ORDER BY a.created_at DESC"
-        );
-
-        $answersStmt->execute([':user_id' => $userId]);
-
-        foreach ($answersStmt->fetchAll(PDO::FETCH_ASSOC) as $answer) {
-            $defaultQuestions[] = [
-                'id' => 'answer-' . (int)$answer['id'],
-                'type' => 'answer',
-                'title' => (string)($answer['question_title'] ?? ''),
-                'description' => (string)($answer['question_description'] ?? ''),
-                'answer' => (string)($answer['answer_text'] ?? ''),
-                'category' => (string)($answer['category'] ?? ''),
-                'publication_status' => strtoupper(
-                    (string)($answer['publication_status'] ?? 'PENDING')
-                ),
-                'likes' => 0,
-                'replies' => 0,
-                'date' => $formatActivityDate($answer['created_at'] ?? null),
-            ];
-        }
-
-    } catch (PDOException $fallbackException) {
-        error_log(
-            'Profile answer history unavailable: '
-            . $exception->getMessage()
-            . ' | Alternate schema: '
-            . $fallbackException->getMessage()
-        );
-    }
+    error_log('Profile answer history unavailable: ' . $exception->getMessage());
 }
 
 /* =====================================
@@ -272,30 +227,19 @@ try {
    DEFAULT PROFILE
 ===================================== */
 
+$storedProfileImage = $user['profile_image'] ?? null;
+$resolvedProfileImage = user_avatar_url($storedProfileImage);
+
 $defaultProfile = [
     'name' => (string)$user['full_name'],
     'email' => (string)$user['email'],
     'department' => (string)($user['department'] ?? ''),
     'role' => (string)($user['role'] ?? ''),
     'points' => (float)($user['points'] ?? 0),
-    'profile_image' => '',
+    'profile_image' => $resolvedProfileImage === 'assets/images/default-avatar.svg'
+        ? 'assets/images/default-avatar.svg'
+        : (string)$storedProfileImage,
 ];
-
-$storedProfileImage = trim((string)($user['profile_image'] ?? ''));
-
-$profileImageFile = $storedProfileImage !== ''
-    ? ltrim(
-        str_replace(['/', '\\'], DIRECTORY_SEPARATOR, $storedProfileImage),
-        DIRECTORY_SEPARATOR
-    )
-    : '';
-
-if (
-    $profileImageFile !== ''
-    && is_file(__DIR__ . DIRECTORY_SEPARATOR . $profileImageFile)
-) {
-    $defaultProfile['profile_image'] = $storedProfileImage;
-}
 
 $displayProfileName = trim($defaultProfile['name']);
 
@@ -458,19 +402,9 @@ select:focus-visible {
   border-radius:50%;
   border:5px solid var(--surface);
   background:linear-gradient(145deg,#BDE8F5,#4988C4);
-  color:#0F2854;
-  display:flex;
-  align-items:center;
-  justify-content:center;
-  font-size:43px;
-  font-weight:750;
-  overflow:hidden;
-}
-
-.avatar img {
-  width:100%;
-  height:100%;
+  display:block;
   object-fit:cover;
+  overflow:hidden;
 }
 
 .photo-upload {
@@ -679,6 +613,7 @@ select:focus-visible {
 }
 
 .quick-action {
+  display:inline-block;
   border:1px solid var(--border);
   background:var(--surface);
   color:var(--blue);
@@ -686,6 +621,7 @@ select:focus-visible {
   padding:8px 11px;
   font-size:12px;
   font-weight:700;
+  text-decoration:none;
   transition:.2s;
 }
 
@@ -1335,7 +1271,12 @@ select:focus-visible {
 
 <body>
 
-<?php include __DIR__ . '/nav.php'; ?>
+<?php
+include __DIR__ . '/nav.php';
+if (session_status() === PHP_SESSION_ACTIVE) {
+    session_write_close();
+}
+?>
 
 <main class="page">
 
@@ -1352,8 +1293,11 @@ select:focus-visible {
       <div class="profile-top">
 
         <div class="avatar-wrap">
-
-          <div class="avatar" id="profileAvatar"></div>
+          <img
+            class="avatar"
+            id="profileAvatarImg"
+            src="<?= user_avatar_url($user['profile_image'] ?? null) ?>"
+            alt="User Avatar">
 
           <button class="photo-upload"
                   id="photoButton"
@@ -1435,15 +1379,8 @@ select:focus-visible {
         </div>
 
         <div class="profile-quick-actions">
-
-          <button class="quick-action" id="copyEmailButton" type="button">
-            ✉ Copy email
-          </button>
-
-          <button class="quick-action" id="viewQuestionsButton" type="button">
-            ▤ View my questions
-          </button>
-
+          <button class="quick-action" id="copyEmailButton" type="button">✉ Copy email</button>
+          <a class="quick-action" href="questions-history.php">▤ View my questions</a>
         </div>
 
       </div>
@@ -1599,31 +1536,16 @@ select:focus-visible {
 <script>
 
 const $ = id => document.getElementById(id);
-
-const defaultProfile = <?= json_encode(
-    $defaultProfile,
-    JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_INVALID_UTF8_SUBSTITUTE
-) ?>;
-
-const defaultQuestions = <?= json_encode(
-    $defaultQuestions,
-    JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_INVALID_UTF8_SUBSTITUTE
-) ?>;
-
-const availableQuestions = <?= json_encode(
-    $availableQuestions,
-    JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_INVALID_UTF8_SUBSTITUTE
-) ?>;
-
-const csrfToken = <?= json_encode(
-    $_SESSION['csrf_token'],
-    JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT
-) ?>;
+const defaultProfile = <?= json_encode($defaultProfile, JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_INVALID_UTF8_SUBSTITUTE) ?>;
+const defaultQuestions = <?= json_encode($defaultQuestions, JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_INVALID_UTF8_SUBSTITUTE) ?>;
+const availableQuestions = <?= json_encode($availableQuestions, JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_INVALID_UTF8_SUBSTITUTE) ?>;
+const csrfToken = <?= json_encode($csrfToken, JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT) ?>;
 
 let profile = { ...defaultProfile };
 let questions = defaultQuestions;
 let currentPhoto = profile.profile_image || "";
 let toastTimer;
+const DEFAULT_AVATAR_PATH = "assets/images/default-avatar.svg";
 
 /* =====================================
    HELPER FUNCTIONS
@@ -1640,15 +1562,32 @@ function escapeHTML(value) {
 }
 
 function safeURL(value) {
+  const candidate = typeof value === "string" ? value.trim() : "";
+  if (!candidate) return "";
+
   try {
-    const url = new URL(value, window.location.href);
-
-    return ["https:", "http:"].includes(url.protocol)
-      ? url.href
-      : "";
-
+    const url = new URL(candidate, window.location.href);
+    return ["https:", "http:"].includes(url.protocol) ? url.href : "";
   } catch {
     return "";
+  }
+}
+
+async function fetchJSON(url, options) {
+  const controller = new AbortController();
+  const timeoutId = setTimeout(() => controller.abort(), 15000);
+
+  try {
+    const response = await fetch(url, { ...options, signal: controller.signal });
+    const result = await response.json();
+    return { response, result };
+  } catch (error) {
+    if (error instanceof Error && error.name === "AbortError") {
+      throw new Error("The request timed out. Please try again.");
+    }
+    throw error;
+  } finally {
+    clearTimeout(timeoutId);
   }
 }
 
@@ -1671,50 +1610,17 @@ function roleLabel(role) {
   return labels[String(role || "").toLowerCase()] || "Role not provided";
 }
 
-function initials(name) {
-  const initialName = String(name || "").trim().split(/\s+/).slice(0,2);
-
-  return initialName
-    .map(word => word[0]?.toUpperCase() || "")
-    .join("") || "S";
-}
-
-/* =====================================
-   AVATAR
-===================================== */
-
 function renderAvatar() {
-
-  const avatar = $("profileAvatar");
-
-  avatar.innerHTML = "";
-
-  const imageURL = safeURL(currentPhoto);
-
-  if (imageURL) {
-
-    const image = document.createElement("img");
-
-    image.src = imageURL;
-    image.alt = "";
-
-    image.addEventListener("error", () => {
-
-      currentPhoto = "";
-      profile.profile_image = "";
-
-      renderAvatar();
-      syncNavbarProfile();
-
-    }, { once: true });
-
-    avatar.appendChild(image);
-
-  } else {
-
-    avatar.textContent = initials(profile.name);
-
-  }
+  const avatar = $("profileAvatarImg");
+  avatar.alt = "User Avatar";
+  avatar.onerror = () => {
+    avatar.onerror = null;
+    currentPhoto = DEFAULT_AVATAR_PATH;
+    profile.profile_image = DEFAULT_AVATAR_PATH;
+    avatar.src = safeURL(DEFAULT_AVATAR_PATH);
+    syncNavbarAvatar(DEFAULT_AVATAR_PATH);
+  };
+  avatar.src = safeURL(currentPhoto) || safeURL(DEFAULT_AVATAR_PATH);
 }
 
 /* =====================================
@@ -1794,64 +1700,16 @@ function renderProfile() {
 
 }
 
-/* =====================================
-   NAVBAR PROFILE
-===================================== */
-
-function syncNavbarAvatar(photoUrl, fullName) {
-
-  const trigger = document.querySelector("#profileMenuBtn");
-
-  if (!trigger) return;
-
-  const existingAvatar = trigger.querySelector(
-    ".nav-avatar-img, .nav-avatar-fallback"
-  );
-
-  if (existingAvatar) existingAvatar.remove();
-
-  const avatarURL = safeURL(photoUrl || "");
-
-  if (avatarURL) {
-
-    const image = document.createElement("img");
-
-    image.className = "nav-avatar-img";
-    image.src = avatarURL;
-    image.alt = String(fullName || "").trim();
-
-    image.onerror = function () {
-
-      this.onerror = null;
-
-      const fallback = document.createElement("span");
-
-      fallback.className = "nav-avatar-fallback";
-
-      fallback.setAttribute("aria-hidden", "true");
-
-      fallback.textContent = initials(fullName);
-
-      this.replaceWith(fallback);
-
+function syncNavbarAvatar(photoUrl) {
+  const avatarURL = safeURL(photoUrl || "") || safeURL(DEFAULT_AVATAR_PATH);
+  document.querySelectorAll(".nav-avatar-container img").forEach(avatar => {
+    avatar.alt = "User Avatar";
+    avatar.onerror = () => {
+      avatar.onerror = null;
+      avatar.src = safeURL(DEFAULT_AVATAR_PATH);
     };
-
-    trigger.prepend(image);
-
-  } else {
-
-    const fallback = document.createElement("span");
-
-    fallback.className = "nav-avatar-fallback";
-
-    fallback.setAttribute("aria-hidden", "true");
-
-    fallback.textContent = initials(fullName);
-
-    trigger.prepend(fallback);
-
-  }
-
+    avatar.src = avatarURL;
+  });
 }
 
 function syncNavbarProfile() {
@@ -1874,8 +1732,7 @@ function syncNavbarProfile() {
 
   });
 
-  syncNavbarAvatar(profile.profile_image || "", name);
-
+  syncNavbarAvatar(profile.profile_image || "");
 }
 
 /* =====================================
@@ -2375,9 +2232,7 @@ $("editForm").addEventListener("submit", async event => {
   });
 
   try {
-
-    const response = await fetch("auth/update_profile.php", {
-
+    const { response, result } = await fetchJSON("auth/update_profile.php", {
       method: "POST",
 
       headers: {
@@ -2388,8 +2243,6 @@ $("editForm").addEventListener("submit", async event => {
       body: JSON.stringify(updates)
 
     });
-
-    const result = await response.json();
 
     if (!response.ok || !result.success) {
 
@@ -2453,17 +2306,6 @@ $("copyEmailButton").addEventListener("click", async () => {
 
 });
 
-$("viewQuestionsButton").addEventListener("click", () => {
-
-  setActivityTab("questions");
-
-  document.querySelector(".profile-tabs").scrollIntoView({
-    behavior: "smooth",
-    block: "center"
-  });
-
-});
-
 /* =====================================
    PHOTO UPLOAD
 ===================================== */
@@ -2488,7 +2330,7 @@ photoButton.addEventListener("click", event => {
 
   event.stopPropagation();
 
-  if (!safeURL(currentPhoto)) {
+  if (!safeURL(currentPhoto) || currentPhoto === DEFAULT_AVATAR_PATH) {
 
     closePhotoMenu();
 
@@ -2531,9 +2373,7 @@ $("removePhotoButton").addEventListener("click", async event => {
   formData.append("action", "remove");
 
   try {
-
-    const response = await fetch("auth/upload_avatar.php", {
-
+    const { response, result } = await fetchJSON("auth/upload_avatar.php", {
       method: "POST",
 
       headers: {
@@ -2544,8 +2384,6 @@ $("removePhotoButton").addEventListener("click", async event => {
 
     });
 
-    const result = await response.json();
-
     if (!response.ok || !result.success) {
 
       throw new Error(
@@ -2554,9 +2392,9 @@ $("removePhotoButton").addEventListener("click", async event => {
 
     }
 
-    profile.profile_image = "";
+    profile.profile_image = DEFAULT_AVATAR_PATH;
 
-    currentPhoto = "";
+    currentPhoto = DEFAULT_AVATAR_PATH;
 
     renderAvatar();
 
@@ -2640,9 +2478,7 @@ $("photoInput").addEventListener("change", async event => {
   formData.append("avatar", file);
 
   try {
-
-    const response = await fetch("auth/upload_avatar.php", {
-
+    const { response, result } = await fetchJSON("auth/upload_avatar.php", {
       method: "POST",
 
       headers: {
@@ -2653,8 +2489,6 @@ $("photoInput").addEventListener("change", async event => {
 
     });
 
-    const result = await response.json();
-
     if (!response.ok || !result.success) {
 
       throw new Error(
@@ -2663,12 +2497,17 @@ $("photoInput").addEventListener("change", async event => {
 
     }
 
+    const uploadedAvatarURL = safeURL(result.profile_image);
+    if (!uploadedAvatarURL) {
+      throw new Error("The uploaded profile picture URL is invalid.");
+    }
+
     profile.profile_image = result.profile_image;
 
     currentPhoto = result.profile_image;
-
-    renderAvatar();
-
+    $("profileAvatarImg").src = uploadedAvatarURL;
+    const navbarAvatar = $("navUserAvatar");
+    if (navbarAvatar) navbarAvatar.src = uploadedAvatarURL;
     syncNavbarProfile();
 
     showToast("Profile picture updated!");

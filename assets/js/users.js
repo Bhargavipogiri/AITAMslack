@@ -14,7 +14,9 @@ document.addEventListener("DOMContentLoaded", function () {
                 modalEmail: button.dataset.email,
                 modalRole: button.dataset.role,
                 modalDepartment: button.dataset.department,
-                modalPhone: button.dataset.phone
+                modalPhone: button.dataset.phone,
+                modalUserId: button.dataset.userId,
+                modalStatus: button.dataset.status
             };
 
             Object.entries(fields).forEach(function ([id, value]) {
