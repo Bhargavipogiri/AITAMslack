@@ -88,22 +88,23 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $_SESSION['flash_message'] =
             'Your session expired. Refresh and try again.';
 
-    } elseif ($action === 'restrict_user') {
+    } elseif (in_array($action, ['restrict_user', 'unrestrict_user'], true)) {
 
         if ($questionId === false) {
             $_SESSION['flash_message'] = 'Invalid question ID.';
         } else {
             try {
-                $restrictionResult = restrict_user_from_record(
+                $restrictionResult = update_user_restriction_from_record(
                     $pdo,
                     'question',
-                    (int)$questionId
+                    (int)$questionId,
+                    $action === 'restrict_user'
                 );
                 $_SESSION['flash_message'] = $restrictionResult[1];
             } catch (PDOException $exception) {
-                error_log('Question-page user restriction failed: ' . $exception->getMessage());
+                error_log('Question-page user status update failed: ' . $exception->getMessage());
                 $_SESSION['flash_message'] =
-                    'Unable to restrict the user account. Please try again.';
+                    'Unable to update the user account. Please try again.';
             }
         }
 
@@ -866,14 +867,15 @@ $hiddenQuestions = (int)($stats['hidden_questions'] ?? 0);
                                             <button
                                                 type="button"
                                                 class="restrict-user-btn"
-                                                title="<?= $question['author_status'] !== 'active' ? 'User already blocked' : ($question['author_role'] === 'admin' ? 'Administrator accounts cannot be restricted' : 'Restrict User') ?>"
-                                                aria-label="<?= $question['author_status'] !== 'active' ? 'User already blocked' : ($question['author_role'] === 'admin' ? 'Administrator account restriction unavailable' : 'Restrict User') ?>"
+                                                title="<?= $question['author_status'] === 'blocked' ? 'Unblock User' : ($question['author_status'] !== 'active' ? 'User status cannot be changed' : ($question['author_role'] === 'admin' ? 'Administrator accounts cannot be restricted' : 'Restrict User')) ?>"
+                                                aria-label="<?= $question['author_status'] === 'blocked' ? 'Unblock User' : ($question['author_status'] !== 'active' ? 'User status cannot be changed' : ($question['author_role'] === 'admin' ? 'Administrator account restriction unavailable' : 'Restrict User')) ?>"
                                                 data-question-id="<?= e($question['id']) ?>"
                                                 data-name="<?= e($question['author_name']) ?>"
                                                 data-email="<?= e($question['author_email']) ?>"
-                                                <?= $question['author_status'] !== 'active' || $question['author_role'] === 'admin' || strcasecmp((string)$question['author_email'], (string)($_SESSION['admin_email'] ?? '')) === 0 ? 'disabled' : '' ?>
+                                                data-status="<?= e($question['author_status']) ?>"
+                                                <?= !in_array($question['author_status'], ['active', 'blocked'], true) || $question['author_role'] === 'admin' || strcasecmp((string)$question['author_email'], (string)($_SESSION['admin_email'] ?? '')) === 0 ? 'disabled' : '' ?>
                                             >
-                                                <i class="bi bi-person-slash"></i>
+                                                <i class="bi <?= $question['author_status'] === 'blocked' ? 'bi-person-check' : 'bi-person-slash' ?>"></i>
                                             </button>
                                         </div>
                                     <?php else: ?>
@@ -1016,12 +1018,12 @@ $hiddenQuestions = (int)($stats['hidden_questions'] ?? 0);
                 <div class="modal-body">
                     <p class="mb-1"><strong id="restrictionUserName"></strong></p>
                     <p class="mb-0" id="restrictionUserEmail"></p>
-                    <p class="mt-3 mb-0">Are you sure you want to restrict this user's account? The user will no longer be able to access their account.</p>
+                    <p class="mt-3 mb-0" id="restrictionMessage">Are you sure you want to restrict this user's account? The user will no longer be able to access their account.</p>
                 </div>
                 <div class="modal-footer">
                     <input type="hidden" name="csrf_token" value="<?= e($csrfToken) ?>">
                     <input type="hidden" name="question_id" id="restrictionQuestionId">
-                    <input type="hidden" name="action" value="restrict_user">
+                    <input type="hidden" name="action" id="restrictionAction" value="restrict_user">
                     <button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal">Cancel</button>
                     <button type="submit" class="btn btn-danger" id="restrictionSubmit">Restrict User</button>
                 </div>
@@ -1040,6 +1042,9 @@ $hiddenQuestions = (int)($stats['hidden_questions'] ?? 0);
         const detailsModal = document.getElementById('userDetailsModal');
         const restrictionModal = document.getElementById('userRestrictionModal');
         const restrictionForm = document.getElementById('userRestrictionForm');
+        const restrictionTitle = document.getElementById('userRestrictionTitle');
+        const restrictionMessage = document.getElementById('restrictionMessage');
+        const restrictionAction = document.getElementById('restrictionAction');
         const restrictionSubmit = document.getElementById('restrictionSubmit');
 
         document.querySelectorAll('.user-details-trigger').forEach(function (button) {
@@ -1061,7 +1066,15 @@ $hiddenQuestions = (int)($stats['hidden_questions'] ?? 0);
                 document.getElementById('restrictionUserEmail').textContent = button.dataset.email || '';
                 restrictionSubmit.disabled = false;
                 document.getElementById('restrictionQuestionId').value = button.dataset.questionId || '';
-                restrictionSubmit.textContent = 'Restrict User';
+                const unrestricting = button.dataset.status === 'blocked';
+                restrictionAction.value = unrestricting ? 'unrestrict_user' : 'restrict_user';
+                restrictionTitle.textContent = unrestricting ? 'Unblock User' : 'Restrict User';
+                restrictionMessage.textContent = unrestricting
+                    ? 'Are you sure you want to unblock this user account?'
+                    : "Are you sure you want to restrict this user's account? The user will no longer be able to access their account.";
+                restrictionSubmit.textContent = unrestricting ? 'Unblock User' : 'Restrict User';
+                restrictionSubmit.classList.toggle('btn-danger', !unrestricting);
+                restrictionSubmit.classList.toggle('btn-primary', unrestricting);
                 window.bootstrap.Modal.getOrCreateInstance(restrictionModal).show();
             });
         });
