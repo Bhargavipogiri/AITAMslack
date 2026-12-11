@@ -258,7 +258,9 @@ $reportsSql = "
 
         u.full_name,
         u.email,
-        u.department
+        u.department,
+        u.role,
+        u.status AS user_status
 
     FROM user_reports ur
 
@@ -987,11 +989,28 @@ $reports = $reportsStmt->fetchAll(PDO::FETCH_ASSOC);
                                 </td>
 
                                 <td>
-                                    <div class="user-action-buttons" title="Reported content owner unavailable">
-                                        <button type="button" disabled aria-label="View user details unavailable">
+                                    <div class="user-action-buttons">
+                                        <button
+                                            type="button"
+                                            class="reporter-details-trigger"
+                                            title="View report submitter details"
+                                            aria-label="View report submitter details"
+                                            data-name="<?= e($report['full_name']) ?>"
+                                            data-email="<?= e($report['email']) ?>"
+                                            data-role="<?= e($report['role']) ?>"
+                                            data-department="<?= e($report['department']) ?>"
+                                            data-status="<?= e($report['user_status']) ?>"
+                                            data-user-id="<?= e($report['user_id']) ?>"
+                                        >
                                             <i class="bi bi-eye"></i>
                                         </button>
-                                        <button type="button" class="restrict-user-btn" disabled aria-label="Restrict user unavailable">
+                                        <button
+                                            type="button"
+                                            class="restrict-user-btn"
+                                            disabled
+                                            title="This issue report does not identify a reported account"
+                                            aria-label="Restriction unavailable: no reported account is linked to this report"
+                                        >
                                             <i class="bi bi-person-slash"></i>
                                         </button>
                                     </div>
@@ -1087,6 +1106,31 @@ $reports = $reportsStmt->fetchAll(PDO::FETCH_ASSOC);
 
     </main>
 
+</div>
+
+<div class="modal fade" id="reporterDetailsModal" tabindex="-1" aria-labelledby="reporterDetailsTitle" aria-hidden="true">
+    <div class="modal-dialog modal-dialog-centered">
+        <div class="modal-content">
+            <div class="modal-header">
+                <h5 class="modal-title" id="reporterDetailsTitle">Report Submitter Details</h5>
+                <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+            </div>
+            <div class="modal-body">
+                <div class="report-detail-label">Name</div>
+                <div class="report-detail-value" id="reporterDetailsName"></div>
+                <div class="report-detail-label">User ID</div>
+                <div class="report-detail-value" id="reporterDetailsId"></div>
+                <div class="report-detail-label">Email</div>
+                <div class="report-detail-value" id="reporterDetailsEmail"></div>
+                <div class="report-detail-label">Role</div>
+                <div class="report-detail-value" id="reporterDetailsRole"></div>
+                <div class="report-detail-label">Department</div>
+                <div class="report-detail-value" id="reporterDetailsDepartment"></div>
+                <div class="report-detail-label">Account Status</div>
+                <div class="report-detail-value" id="reporterDetailsStatus"></div>
+            </div>
+        </div>
+    </div>
 </div>
 
 <!-- =====================================
@@ -1316,6 +1360,19 @@ $reports = $reportsStmt->fetchAll(PDO::FETCH_ASSOC);
 ========================================= */
 
 const reportModal = document.getElementById('reportModal');
+const reporterDetailsModal = document.getElementById('reporterDetailsModal');
+
+document.querySelectorAll('.reporter-details-trigger').forEach(function (button) {
+    button.addEventListener('click', function () {
+        document.getElementById('reporterDetailsName').textContent = button.dataset.name || 'Not available';
+        document.getElementById('reporterDetailsId').textContent = button.dataset.userId || 'Not available';
+        document.getElementById('reporterDetailsEmail').textContent = button.dataset.email || 'Not available';
+        document.getElementById('reporterDetailsRole').textContent = button.dataset.role || 'Not available';
+        document.getElementById('reporterDetailsDepartment').textContent = button.dataset.department || 'Not available';
+        document.getElementById('reporterDetailsStatus').textContent = button.dataset.status || 'Not available';
+        bootstrap.Modal.getOrCreateInstance(reporterDetailsModal).show();
+    });
+});
 
 reportModal.addEventListener('show.bs.modal', function (event) {
 

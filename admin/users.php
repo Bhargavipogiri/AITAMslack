@@ -4,6 +4,7 @@ require_once __DIR__ . '/includes/auth.php';
 require_admin();
 
 require_once __DIR__ . '/includes/db.php';
+require_once __DIR__ . '/includes/user-restrictions.php';
 
 // Generate CSRF token
 if (empty($_SESSION["csrf_token"])) {
@@ -46,61 +47,13 @@ if ($_SERVER["REQUEST_METHOD"] === "POST") {
         $_SESSION["flash_message_type"] = "danger";
     } elseif ($action === "restrict" || $action === "unrestrict") {
         try {
-            if ($action === "restrict") {
-                $identityStmt = $pdo->prepare("
-                    SELECT users.email, admin_users.email AS admin_email
-                    FROM users
-                    CROSS JOIN admin_users
-                    WHERE users.user_id = :user_id
-                      AND admin_users.id = :admin_id
-                    LIMIT 1
-                ");
-                $identityStmt->execute([
-                    ":user_id" => $userId,
-                    ":admin_id" => (int)($_SESSION["admin_id"] ?? 0)
-                ]);
-                $identity = $identityStmt->fetch(PDO::FETCH_ASSOC);
-
-                if (!$identity) {
-                    $_SESSION["flash_message"] = "Unable to find the selected account.";
-                    $_SESSION["flash_message_type"] = "danger";
-                } elseif (
-                    is_string($identity["email"] ?? null) &&
-                    is_string($identity["admin_email"] ?? null) &&
-                    strcasecmp(trim($identity["email"]), trim($identity["admin_email"])) === 0
-                ) {
-                    $_SESSION["flash_message"] = "You cannot restrict your own account.";
-                    $_SESSION["flash_message_type"] = "danger";
-                } else {
-                    $stmt = $pdo->prepare("
-                        UPDATE users
-                        SET status = 'blocked'
-                        WHERE user_id = :user_id AND status = 'active'
-                    ");
-                    $stmt->execute([":user_id" => $userId]);
-
-                    $_SESSION["flash_message"] = $stmt->rowCount() === 1
-                        ? "User account restricted successfully."
-                        : "The account was not changed. It may already be restricted.";
-                    $_SESSION["flash_message_type"] = $stmt->rowCount() === 1
-                        ? "success"
-                        : "danger";
-                }
-            } else {
-                $stmt = $pdo->prepare("
-                    UPDATE users
-                    SET status = 'active'
-                    WHERE user_id = :user_id AND status = 'blocked'
-                ");
-                $stmt->execute([":user_id" => $userId]);
-
-                $_SESSION["flash_message"] = $stmt->rowCount() === 1
-                    ? "User account unblocked successfully."
-                    : "The account was not changed. It may already be active.";
-                $_SESSION["flash_message_type"] = $stmt->rowCount() === 1
-                    ? "success"
-                    : "danger";
-            }
+            [$updated, $statusMessage] = update_user_restriction(
+                $pdo,
+                (int)$userId,
+                $action === "restrict"
+            );
+            $_SESSION["flash_message"] = $statusMessage;
+            $_SESSION["flash_message_type"] = $updated ? "success" : "danger";
         } catch (PDOException $e) {
             error_log("User status update failed: " . $e->getMessage());
             $_SESSION["flash_message"] = "Unable to update the account status. Please try again.";
@@ -503,12 +456,15 @@ $totalPoints = $pdo->query("
                                         <button
                                             type="button"
                                             class="view-btn"
+                                            title="View User Details"
                                             aria-label="View user details"
                                             data-name="<?= e($user["full_name"]) ?>"
                                             data-email="<?= e($user["email"]) ?>"
                                             data-role="<?= e($user["role"]) ?>"
                                             data-department="<?= e($user["department"]) ?>"
                                             data-phone="<?= e(isset($user["phone"]) && trim((string)$user["phone"]) !== "" ? $user["phone"] : "Not available") ?>"
+                                            data-user-id="<?= e($user["user_id"]) ?>"
+                                            data-status="<?= e($user["status"]) ?>"
                                         >
                                             <i class="bi bi-eye"></i>
                                         </button>
@@ -517,12 +473,13 @@ $totalPoints = $pdo->query("
                                         <button
                                             type="button"
                                             class="block-btn status-action-btn"
-                                            title="<?= $user["status"] === "active" ? "Restrict User" : "Unblock User" ?>"
-                                            aria-label="<?= $user["status"] === "active" ? "Restrict User" : "Unblock User" ?>"
+                                            title="<?= $user["role"] === "admin" || strcasecmp((string)$user["email"], (string)($_SESSION["admin_email"] ?? "")) === 0 ? "Administrator accounts cannot be changed" : ($user["status"] === "active" ? "Restrict User" : "Unblock User") ?>"
+                                            aria-label="<?= $user["role"] === "admin" || strcasecmp((string)$user["email"], (string)($_SESSION["admin_email"] ?? "")) === 0 ? "Administrator account action unavailable" : ($user["status"] === "active" ? "Restrict User" : "Unblock User") ?>"
                                             data-user-id="<?= e($user["user_id"]) ?>"
                                             data-name="<?= e($user["full_name"]) ?>"
                                             data-email="<?= e($user["email"]) ?>"
                                             data-status="<?= e($user["status"]) ?>"
+                                            <?= $user["role"] === "admin" || strcasecmp((string)$user["email"], (string)($_SESSION["admin_email"] ?? "")) === 0 ? "disabled" : "" ?>
                                         >
                                             <i class="bi bi-person-slash"></i>
                                         </button>
@@ -609,6 +566,10 @@ $totalPoints = $pdo->query("
                     <span id="modalName"></span>
                 </div>
                 <div class="user-detail-row">
+                    <strong>User ID</strong>
+                    <span id="modalUserId"></span>
+                </div>
+                <div class="user-detail-row">
                     <strong>Email</strong>
                     <span id="modalEmail"></span>
                 </div>
@@ -623,6 +584,10 @@ $totalPoints = $pdo->query("
                 <div class="user-detail-row">
                     <strong>Phone</strong>
                     <span id="modalPhone">Not available</span>
+                </div>
+                <div class="user-detail-row">
+                    <strong>Account Status</strong>
+                    <span id="modalStatus"></span>
                 </div>
 
             </div>
@@ -672,7 +637,7 @@ $totalPoints = $pdo->query("
                         Cancel
                     </button>
                     <button type="submit" class="btn btn-danger" id="restrictionSubmit">
-                        Restricted
+                        Restrict User
                     </button>
                 </div>
 
@@ -714,7 +679,7 @@ $totalPoints = $pdo->query("
                 message.textContent = restricting
                     ? "Are you sure you want to restrict this user's account? The user will no longer be able to access their account."
                     : "Are you sure you want to unblock this user's account?";
-                submitButton.textContent = restricting ? "Restricted" : "Unblock";
+                submitButton.textContent = restricting ? "Restrict User" : "Unblock";
                 submitButton.classList.toggle("btn-danger", restricting);
                 submitButton.classList.toggle("btn-primary", !restricting);
                 submitButton.disabled = false;

@@ -105,7 +105,18 @@ $currentUserId = filter_var(
     ['options' => ['min_range' => 1]]
 );
 
-$canAnswer = $currentUserId !== false && $currentUserId !== null;
+$hasUserSession = $currentUserId !== false && $currentUserId !== null;
+$canAnswer = $hasUserSession;
+$accountRestricted = false;
+
+if ($canAnswer) {
+    $accountStatusStmt = $conn->prepare(
+        'SELECT status FROM users WHERE user_id = :user_id LIMIT 1'
+    );
+    $accountStatusStmt->execute([':user_id' => $currentUserId]);
+    $canAnswer = $accountStatusStmt->fetchColumn() === 'active';
+    $accountRestricted = !$canAnswer;
+}
 
 /* =====================================
    SUBMIT ANSWER
@@ -126,6 +137,18 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     $redirectPageExtra = $pageNumber > 1 ? ['page' => $pageNumber] : [];
 
     if (!$canAnswer) {
+        if ($accountRestricted) {
+            unset(
+                $_SESSION['user_id'],
+                $_SESSION['full_name'],
+                $_SESSION['email'],
+                $_SESSION['department'],
+                $_SESSION['role'],
+                $_SESSION['profile_image']
+            );
+            $_SESSION['login_error'] =
+                'Your account has been suspended. Contact the administrator.';
+        }
         header('Location: login.php');
         exit();
     }
@@ -317,6 +340,26 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
          */
 
         $conn->beginTransaction();
+        $accountStatusStmt = $conn->prepare(
+            'SELECT status FROM users WHERE user_id = :user_id FOR UPDATE'
+        );
+        $accountStatusStmt->execute([':user_id' => $currentUserId]);
+
+        if ($accountStatusStmt->fetchColumn() !== 'active') {
+            $conn->rollBack();
+            unset(
+                $_SESSION['user_id'],
+                $_SESSION['full_name'],
+                $_SESSION['email'],
+                $_SESSION['department'],
+                $_SESSION['role'],
+                $_SESSION['profile_image']
+            );
+            $_SESSION['login_error'] =
+                'Your account has been suspended. Contact the administrator.';
+            header('Location: login.php');
+            exit();
+        }
 
         $sql = "INSERT INTO answers
                 (
