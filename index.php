@@ -2086,6 +2086,18 @@ function showToast(message) {
 
 
 /* --------------------------------
+<<<<<<< HEAD
+=======
+   GET STARTED BUTTON
+--------------------------------- */
+
+document.getElementById("joinButton").addEventListener("click", () => {
+  window.location.href = "question-history.php";
+});
+
+
+/* --------------------------------
+>>>>>>> b947dfc34870c8399a1cb9ba5f27a9e8265c3952
    FOOTER YEAR
 --------------------------------- */
 

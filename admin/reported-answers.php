@@ -346,6 +346,17 @@ if (!in_array($statusFilter, $allowedStatuses, true)) {
     $statusFilter = '';
 }
 
+$page = filter_var($_GET['page'] ?? null, FILTER_VALIDATE_INT);
+$page = ($page && $page > 0) ? $page : 1;
+$allowedPageSizes = [10, 25, 50, 100];
+$requestedPageSize = filter_var(
+    $_GET['per_page'] ?? null,
+    FILTER_VALIDATE_INT
+);
+$perPage = in_array($requestedPageSize, $allowedPageSizes, true)
+    ? $requestedPageSize
+    : 10;
+
 /* -------------------------------------------------
    SUMMARY COUNTS
 ------------------------------------------------- */
@@ -481,8 +492,17 @@ if ($statusFilter !== '') {
     $params[':status'] = $statusFilter;
 }
 
+$countSql = 'SELECT COUNT(*) FROM (' . $sql . ') filtered_reports';
+$countStmt = $pdo->prepare($countSql);
+$countStmt->execute($params);
+$totalFilteredReports = (int)$countStmt->fetchColumn();
+$totalPages = max(1, (int)ceil($totalFilteredReports / $perPage));
+$page = min($page, $totalPages);
+$offset = ($page - 1) * $perPage;
+
 $sql .= "
     ORDER BY ra.reported_at DESC, ra.id DESC
+    LIMIT $perPage OFFSET $offset
 ";
 
 $stmt = $pdo->prepare($sql);
@@ -628,6 +648,20 @@ $reports = $stmt->fetchAll(PDO::FETCH_ASSOC);
             }
         }
     </style>
+    <style>
+        .admin-pagination { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:14px; padding:14px 18px; margin:0 0 18px; border:1px solid #e5e7eb; border-radius:0 0 10px 10px; background:#fff; box-shadow:0 4px 12px rgba(15,23,42,.06); }
+        .admin-pagination-left, .admin-page-controls, .admin-pagination-size { display:flex; align-items:center; gap:10px; }
+        .admin-pagination-left { flex-wrap:wrap; color:#475569; font-size:.9rem; }
+        .admin-pagination-size { margin:0; font-weight:600; white-space:nowrap; }
+        .admin-pagination-size select { min-width:72px; padding:6px 28px 6px 10px; border:1px solid #cbd5e1; border-radius:6px; background:#fff; color:#1e293b; }
+        .admin-pagination-summary { white-space:nowrap; }
+        .admin-page-controls { justify-content:flex-end; gap:7px; }
+        .admin-pagination-link { display:inline-flex; min-width:40px; min-height:36px; align-items:center; justify-content:center; padding:6px 12px; border:1px solid #dbe2ea; border-radius:6px; background:#fff; color:#334155; font-size:.9rem; font-weight:600; text-decoration:none; }
+        .admin-pagination-link:hover { border-color:#94a3b8; color:#0f172a; }
+        .admin-pagination-link.is-current { border-color:#2563eb; background:#2563eb; color:#fff; }
+        .admin-pagination-link.is-disabled { background:#f8fafc; color:#94a3b8; cursor:not-allowed; opacity:.7; }
+        @media (max-width:575.98px) { .admin-pagination { align-items:stretch; padding:12px; } .admin-pagination-left { align-items:flex-start; flex-direction:column; gap:8px; } .admin-pagination-summary { white-space:normal; } .admin-page-controls { justify-content:space-between; } }
+    </style>
 
 </head>
 
@@ -727,6 +761,7 @@ $reports = $stmt->fetchAll(PDO::FETCH_ASSOC);
         <div class="report-toolbar">
 
             <form method="GET" class="report-filter-form">
+                <input type="hidden" name="per_page" value="<?= e($perPage) ?>">
 
                 <input
                     type="text"
@@ -777,7 +812,7 @@ $reports = $stmt->fetchAll(PDO::FETCH_ASSOC);
                 <h3>Reported Answers List</h3>
 
                 <span>
-                    <?= e(count($reports)) ?> reports found
+                    <?= e($totalFilteredReports) ?> reports found
                 </span>
 
             </div>
@@ -992,6 +1027,39 @@ $reports = $stmt->fetchAll(PDO::FETCH_ASSOC);
 
                 </table>
 
+            </div>
+
+            <div class="admin-pagination">
+                <div class="admin-pagination-left">
+                    <form method="GET" class="admin-pagination-size">
+                        <input type="hidden" name="search" value="<?= e($search) ?>">
+                        <input type="hidden" name="status" value="<?= e($statusFilter) ?>">
+                        <label for="reportedAnswersPerPage">Rows per page:</label>
+                        <select id="reportedAnswersPerPage" name="per_page" onchange="this.form.submit()">
+                            <?php foreach ($allowedPageSizes as $pageSize): ?>
+                                <option value="<?= e($pageSize) ?>" <?= $perPage === $pageSize ? 'selected' : '' ?>><?= e($pageSize) ?></option>
+                            <?php endforeach; ?>
+                        </select>
+                    </form>
+                    <span class="admin-pagination-summary">
+                        Showing <?= $totalFilteredReports > 0 ? e($offset + 1) : 0 ?>
+                        to <?= e(min($offset + $perPage, $totalFilteredReports)) ?>
+                        of <?= e($totalFilteredReports) ?> entries
+                    </span>
+                </div>
+                <nav class="admin-page-controls" aria-label="Reported answer pagination">
+                    <?php if ($page > 1): ?>
+                        <a class="admin-pagination-link" href="?<?= e(http_build_query(['search' => $search, 'status' => $statusFilter, 'per_page' => $perPage, 'page' => $page - 1])) ?>">Previous</a>
+                    <?php else: ?>
+                        <span class="admin-pagination-link is-disabled" aria-disabled="true">Previous</span>
+                    <?php endif; ?>
+                    <span class="admin-pagination-link is-current" aria-current="page"><?= e($page) ?> / <?= e($totalPages) ?></span>
+                    <?php if ($page < $totalPages): ?>
+                        <a class="admin-pagination-link" href="?<?= e(http_build_query(['search' => $search, 'status' => $statusFilter, 'per_page' => $perPage, 'page' => $page + 1])) ?>">Next</a>
+                    <?php else: ?>
+                        <span class="admin-pagination-link is-disabled" aria-disabled="true">Next</span>
+                    <?php endif; ?>
+                </nav>
             </div>
 
         </div>
