@@ -150,22 +150,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             error_log('REASON: ' . ($validation['reason'] ?? 'missing'));
             error_log('===============================================');
 
-            /* DETERMINE WHETHER GROQ CHECK IS NEEDED */
+            /* GROQ MUST VALIDATE THE TITLE AND DESCRIPTION BEFORE SAVING */
 
-            $needsGroqCheck =
-                ($validation['result'] ?? '') === 'RELEVANT_AND_SUPPORTED' ||
-                (
-                    ($validation['result'] ?? '') === 'REVIEW_REQUIRED' &&
-                    ($validation['api_status'] ?? 'ok') !== 'ok'
-                );
-
-            /* GROQ AI MODERATION */
-
-            if (
-                $needsGroqCheck &&
-                groqRateLimitAllowed($userId, 'question')
-            ) {
-
+            if (groqRateLimitAllowed($userId, 'question')) {
                 $moderation = moderateQuestion(
                     $old['title'],
                     $old['body'],
@@ -178,13 +165,6 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 $moderation = groqModerationFailure(
                     'question',
                     'rate_limited'
-                );
-
-            } else {
-
-                $moderation = groqModerationFailure(
-                    'question',
-                    'not_required'
                 );
             }
 
@@ -230,39 +210,37 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             error_log('CATEGORY MISMATCH: ' . var_export($groqCategoryMismatch, true));
             error_log('======================================');
 
-            /* BLOCK INVALID QUESTIONS */
+            $questionDecision = questionValidationDecision(
+                $validation,
+                $moderation,
+                $selectedCategory
+            );
 
-            if (
-                collegeQuestionValidationBlocksSubmission($validation) ||
-                $groqCategoryMismatch
-            ) {
+            error_log(
+                'QUESTION VALIDATION: ' .
+                ($questionDecision['result'] ?? 'REVIEW_REQUIRED')
+            );
+            error_log(
+                'QUESTION VALIDATION EXPLANATION: ' .
+                ($questionDecision['explanation'] ?? 'missing')
+            );
 
-                if ($groqCategoryMismatch) {
+            /* SAVE ONLY AN EXPLICIT ACCEPT RESULT */
 
-                    $errors[] =
-                        'Your question does not match the selected category. Please review your question and category.';
+            if (($questionDecision['result'] ?? '') !== 'ACCEPT') {
+
+                if (($questionDecision['result'] ?? '') === 'REJECT') {
+
+                    $errors[] = 'Your question was rejected: ' .
+                        ($questionDecision['explanation'] ?? 'It is not meaningful and relevant to AITAM.');
 
                 } else {
-
-                    $validationResult = $validation['result'] ?? '';
-
-                    $errors[] = match ($validationResult) {
-
-                        'IRRELEVANT' =>
-                            'Your question is not relevant to the selected category. Please select the correct category.',
-
-                        'NEEDS_CLARIFICATION' =>
-                            'Your question needs more clarification. Please provide clear details.',
-
-                        'POTENTIALLY_INCORRECT', 'UNSUPPORTED' =>
-                            'Your question could not be validated against the selected category. Please review it and try again.',
-
-                        'REVIEW_REQUIRED' =>
-                            'Topic validation could not be completed. Please try again later.',
-
-                        default =>
-                            'Your question could not be validated. Please try again.',
-                    };
+                    $errors[] = empty($moderation['ok'])
+                        ? 'AI validation could not be completed (' .
+                            ($moderation['api_status'] ?? 'provider_error') .
+                            '). Please try again later.'
+                        : 'Your question could not be confidently validated. Please revise the title and details, then try again. ' .
+                            ($questionDecision['explanation'] ?? '');
                 }
 
             } else {

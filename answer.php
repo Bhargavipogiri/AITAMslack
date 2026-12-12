@@ -198,21 +198,6 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         }
 
         /*
-         * PREVENT USERS FROM ANSWERING
-         * THEIR OWN QUESTIONS.
-         */
-
-        if ((int)$question['user_id'] === (int)$currentUserId) {
-            header('Location: ' . $buildAnswerUrl(
-                (int)$questionId,
-                $searchQuery,
-                $selectedCategory,
-                array_merge($redirectPageExtra, ['error' => 'ownquestion'])
-            ));
-            exit();
-        }
-
-        /*
          * Validate submission token.
          */
 
@@ -289,8 +274,6 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             : groqModerationFailure('answer', 'rate_limited');
 
 
-        $publicationStatus = moderationPublicationStatus($moderation);
-
         if (collegeAnswerCanUseRelevanceFallback($validation, $moderation)) {
             $validation = collegeValidationResult(
                 'answer',
@@ -301,39 +284,29 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             );
         }
 
-        if (collegeAnswerIsIrrelevant($validation, $moderation)) {
-            $rejectedValidation = collegeValidationResult(
-                'answer',
-                'IRRELEVANT',
-                (string)($question['category'] ?? 'Unknown')
-            );
+        $answerDecision = collegeAnswerValidationDecision(
+            $validation,
+            $moderation
+        );
+
+        if (($answerDecision['result'] ?? '') === 'REJECT') {
             $_SESSION['flash']['answer_validation'] = [
-                'result' => $rejectedValidation['result'],
-                'reason' => $rejectedValidation['reason'],
-                'category' => $rejectedValidation['category'],
+                'result' => 'REJECT',
+                'reason' => $answerDecision['explanation'],
+                'category' => $validation['category'] ?? 'Unknown',
             ];
             header('Location: ' . $buildAnswerUrl(
                 (int)$questionId,
                 $searchQuery,
                 $selectedCategory,
-                array_merge($redirectPageExtra, ['success' => 'irrelevant'])
+                $redirectPageExtra
             ));
             exit();
         }
 
-        $publicationStatus = collegeAnswerCanPublish($validation, $moderation)
+        $publicationStatus = ($answerDecision['result'] ?? '') === 'ACCEPT'
             ? 'APPROVED'
             : 'PENDING';
-
-
-        /*
-         * Keep the answer's moderation state in publication_status
-         * and the existing display state in status.
-         */
-
-        $answerStatus = $publicationStatus === 'APPROVED'
-            ? 'Published'
-            : 'Pending';
 
         /*
          * INSERT ANSWER
@@ -361,21 +334,47 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             exit();
         }
 
+        $duplicateAnswerStmt = $conn->prepare(
+            'SELECT id
+             FROM answers
+             WHERE question_id = :question_id
+               AND user_id = :user_id
+               AND answer_text = :answer_text
+             LIMIT 1
+             FOR UPDATE'
+        );
+        $duplicateAnswerStmt->execute([
+            'question_id' => $questionId,
+            'user_id' => $currentUserId,
+            'answer_text' => $answerText,
+        ]);
+
+        if ($duplicateAnswerStmt->fetchColumn() !== false) {
+            $conn->rollBack();
+            header('Location: ' . $buildAnswerUrl(
+                (int)$questionId,
+                $searchQuery,
+                $selectedCategory,
+                array_merge($redirectPageExtra, ['error' => 'duplicate'])
+            ));
+            exit();
+        }
+
         $sql = "INSERT INTO answers
                 (
                     question_id,
                     user_id,
                     answer_text,
-                    status,
-                    publication_status
+                    publication_status,
+                    created_at
                 )
                 VALUES
                 (
                     :question_id,
                     :user_id,
                     :answer_text,
-                    :status,
-                    :publication_status
+                    :publication_status,
+                    NOW()
                 )";
 
         $stmt = $conn->prepare($sql);
@@ -384,7 +383,6 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             'question_id' => $questionId,
             'user_id' => $currentUserId,
             'answer_text' => $answerText,
-            'status' => $answerStatus,
             'publication_status' => $publicationStatus,
         ]);
 
@@ -435,8 +433,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
         $conn->commit();
         $_SESSION['flash']['answer_validation'] = [
-            'result' => $validation['result'],
-            'reason' => $validation['reason'],
+            'result' => $answerDecision['result'],
+            'reason' => $answerDecision['explanation'],
             'category' => $validation['category'],
         ];
 
@@ -458,9 +456,23 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $conn->rollBack();
         }
 
+        $technicalMessage = $ex->getMessage();
+        if ($answerText !== '') {
+            $technicalMessage = str_replace(
+                $answerText,
+                '[answer redacted]',
+                $technicalMessage
+            );
+        }
+        $technicalMessage = preg_replace(
+            '/[\r\n\t]+/',
+            ' ',
+            $technicalMessage
+        ) ?? '';
         error_log(
             'Answer submission failed: ' .
-            get_class($ex) . ' (' . $ex->getCode() . ')'
+            get_class($ex) . ' (' . $ex->getCode() . '): ' .
+            substr($technicalMessage, 0, 1000)
         );
 
         header('Location: ' . $buildAnswerUrl(
@@ -488,11 +500,6 @@ try {
     if ($selectedQuestionId !== null) {
         $whereClauses[] = 'q.id = :question_id';
         $questionParams['question_id'] = $selectedQuestionId;
-    }
-
-    if ($canAnswer) {
-        $whereClauses[] = 'q.user_id <> :user_id';
-        $questionParams['user_id'] = $currentUserId;
     }
 
     if ($searchQuery !== '') {
@@ -1228,9 +1235,19 @@ body[data-theme="dark"] .page-btn.active {
     <?php endif; ?>
 
     <?php if (is_array($answerValidationNotice)): ?>
-        <div class="message <?= ($answerValidationNotice['result'] ?? '') === 'RELEVANT' ? 'success' : 'review' ?>" role="status">
+        <?php
+        $validationNoticeResult = (string)($answerValidationNotice['result'] ?? 'REVIEW_REQUIRED');
+        $validationNoticeClass = in_array(
+            $validationNoticeResult,
+            ['ACCEPT', 'RELEVANT'],
+            true
+        )
+            ? 'success'
+            : ($validationNoticeResult === 'REJECT' ? 'error' : 'review');
+        ?>
+        <div class="message <?= e($validationNoticeClass) ?>" role="status">
             <strong>
-                Validation: <?= e((string)($answerValidationNotice['result'] ?? 'REVIEW_REQUIRED')) ?>
+                Validation: <?= e($validationNoticeResult) ?>
                 · <?= e((string)($answerValidationNotice['category'] ?? 'Unknown')) ?>
             </strong>
             <?= e((string)($answerValidationNotice['reason'] ?? 'Moderator review is required.')) ?>
@@ -1248,6 +1265,10 @@ body[data-theme="dark"] .page-btn.active {
             if ($_GET['error'] === 'database') {
 
                 echo 'Unable to save your answer. Please try again.';
+
+            } elseif ($_GET['error'] === 'duplicate') {
+
+                echo 'You have already submitted this answer for the selected question.';
 
             } elseif ($_GET['error'] === 'notfound') {
 

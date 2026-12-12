@@ -544,10 +544,15 @@ img {
 }
 
 .stat h3 {
-  font-size: 30px;
-  color: var(--color-primary);
-  letter-spacing: -1px;
+    font-size: 30px;
+    color: var(--color-primary);
+    letter-spacing: -1px;
 }
+
+[data-theme="dark"] .stat h3 {
+    color: #FFFFFF;
+}
+
 
 .stat p {
   color: var(--text-muted);

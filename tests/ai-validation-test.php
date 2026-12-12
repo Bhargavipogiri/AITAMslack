@@ -92,6 +92,17 @@ $expect(
     ),
     'A question matching its selected category was not recognized.'
 );
+$validQuestionInput = questionModerationInput(
+    'How can I get a placement at AITAM?',
+    'I am preparing for campus recruitment and want to know what steps to take.',
+    'Placements'
+);
+$expect(
+    $validQuestionInput['title'] === 'How can I get a placement at AITAM?' &&
+        $validQuestionInput['body'] === 'I am preparing for campus recruitment and want to know what steps to take.' &&
+        $validQuestionInput['selected_category'] === 'Placements',
+    'The Groq moderation input did not include both the question title and description.'
+);
 $expect(
     !collegeQuestionModerationMatchesCategory(
         [
@@ -146,6 +157,8 @@ $expect(
 $questionModerationResponse = [
     'content_type' => 'question',
     'decision' => 'APPROVED',
+    'validation_result' => 'ACCEPT',
+    'explanation' => 'The title and details clearly ask about campus clubs.',
     'is_college_related' => true,
     'is_relevant_to_selected_category' => true,
     'is_vulgar' => false,
@@ -167,6 +180,111 @@ $expect(
         $validQuestionModeration['moderation']['decision'] === 'APPROVED',
     'A question matching its selected category was not approved by moderation.'
 );
+$pairedQuestionDecision = questionValidationDecision(
+    ['result' => 'RELEVANT_AND_SUPPORTED'],
+    [
+        'ok' => true,
+        'moderation' => $validQuestionModeration['moderation'],
+    ],
+    'Campus Life'
+);
+$expect(
+    $pairedQuestionDecision['result'] === 'ACCEPT' &&
+        $pairedQuestionDecision['explanation'] !== '',
+    'A clear title and contextual description did not produce a structured ACCEPT result.'
+);
+
+$reviewQuestionModeration = validateModerationResponse(
+    array_merge(
+        $questionModerationResponse,
+        [
+            'decision' => 'REVIEW',
+            'validation_result' => 'REVIEW_REQUIRED',
+            'explanation' => 'The question topic is ambiguous.',
+        ]
+    ),
+    'question'
+);
+$reviewQuestionDecision = questionValidationDecision(
+    ['result' => 'RELEVANT_AND_SUPPORTED'],
+    [
+        'ok' => true,
+        'moderation' => $reviewQuestionModeration['moderation'] ?? [],
+    ],
+    'Campus Life'
+);
+$expect(
+    $reviewQuestionDecision['result'] === 'REVIEW_REQUIRED',
+    'An uncertain Groq result was not returned as REVIEW_REQUIRED.'
+);
+
+$keywordOnlyQuestionTitle = 'Yajnesh future how';
+$keywordOnlyQuestionBody = 'I have a question about campus facilities and student services.';
+$keywordOnlyQuestionInput = questionModerationInput(
+    $keywordOnlyQuestionTitle,
+    $keywordOnlyQuestionBody,
+    'Campus Life'
+);
+$expect(
+    $keywordOnlyQuestionInput['title'] === $keywordOnlyQuestionTitle &&
+        $keywordOnlyQuestionInput['body'] === $keywordOnlyQuestionBody,
+    'A suspicious title and college-related description were not submitted together for moderation.'
+);
+$keywordOnlyQuestionModeration = validateModerationResponse(
+    array_merge(
+        $questionModerationResponse,
+        [
+            'decision' => 'REJECTED',
+            'validation_result' => 'REJECT',
+            'explanation' => 'The title is incomplete despite the college keyword in its details.',
+            'is_meaningful' => false,
+            'is_relevant_to_selected_category' => false,
+        ]
+    ),
+    'question'
+);
+$keywordOnlyQuestionDecision = questionValidationDecision(
+    ['result' => 'RELEVANT_AND_SUPPORTED'],
+    [
+        'ok' => true,
+        'moderation' => $keywordOnlyQuestionModeration['moderation'] ?? [],
+    ],
+    'Campus Life'
+);
+$expect(
+    $keywordOnlyQuestionDecision['result'] === 'REJECT',
+    'A relevant keyword in the description overrode an incomplete or unrelated title.'
+);
+
+$groqUnavailableDecision = questionValidationDecision(
+    ['result' => 'RELEVANT_AND_SUPPORTED'],
+    groqModerationFailure('question', 'request_timeout'),
+    'Campus Life'
+);
+$expect(
+    $groqUnavailableDecision['result'] === 'REVIEW_REQUIRED',
+    'A Groq timeout was not failed closed as REVIEW_REQUIRED.'
+);
+
+$missingStructuredQuestionResult = validateModerationResponse(
+    array_diff_key($questionModerationResponse, ['validation_result' => true]),
+    'question'
+);
+$expect(
+    empty($missingStructuredQuestionResult['ok']) &&
+        ($missingStructuredQuestionResult['api_status'] ?? '') === 'invalid_model_response',
+    'A Groq question result missing its structured decision was accepted.'
+);
+$unexpectedQuestionField = validateModerationResponse(
+    array_merge($questionModerationResponse, ['unexpected' => 'content']),
+    'question'
+);
+$expect(
+    empty($unexpectedQuestionField['ok']) &&
+        ($unexpectedQuestionField['api_status'] ?? '') === 'invalid_model_response',
+    'A Groq question result with an unexpected field was accepted.'
+);
+
 $privateRelationshipModeration = validateModerationResponse(
     array_merge(
         $questionModerationResponse,
@@ -229,20 +347,77 @@ $expect(
 $answerModeration = [
     'ok' => true,
     'moderation' => [
+        'decision' => 'APPROVED',
+        'confidence' => 0.95,
         'is_vulgar' => false,
         'is_abusive' => false,
+        'is_hateful' => false,
+        'is_harmful' => false,
+        'is_threatening' => false,
         'is_spam' => false,
         'is_safe' => true,
         'is_relevant' => true,
         'relevance_score' => 0.95,
+        'is_meaningful' => true,
+        'is_complete' => true,
+        'completeness_score' => 0.95,
         'potentially_misleading' => false,
+        'is_correct' => true,
+        'correctness_score' => 0.95,
+        'is_uncertain' => false,
         'is_duplicate' => false,
         'violations' => [],
+        'reason' => 'The answer directly and accurately addresses the question.',
     ],
 ];
+$answerModerationResponse = array_merge(
+    ['content_type' => 'answer'],
+    $answerModeration['moderation']
+);
+$validatedAnswerModeration = validateModerationResponse(
+    $answerModerationResponse,
+    'answer'
+);
 $expect(
-    collegeAnswerCanPublish($answerText, $answerModeration),
-    'A safe answer classified as relevant was not publishable.'
+    !empty($validatedAnswerModeration['ok']) &&
+        collegeAnswerCanPublish(
+            $answerText,
+            [
+                'ok' => true,
+                'moderation' => $validatedAnswerModeration['moderation'],
+            ]
+        ),
+    'A safe, relevant, correct, and complete answer was not publishable.'
+);
+$rejectedAnswerModeration = validateModerationResponse(
+    array_merge(
+        $answerModerationResponse,
+        [
+            'decision' => 'REJECTED',
+            'is_relevant' => false,
+            'relevance_score' => 0.1,
+        ]
+    ),
+    'answer'
+);
+$rejectedAnswerDecision = collegeAnswerValidationDecision(
+    $answerText,
+    [
+        'ok' => true,
+        'moderation' => $rejectedAnswerModeration['moderation'] ?? [],
+    ]
+);
+$expect(
+    $rejectedAnswerDecision['result'] === 'REJECT',
+    'A Groq rejection was not returned as REJECT.'
+);
+$acceptedAnswerDecision = collegeAnswerValidationDecision(
+    $answerText,
+    $answerModeration
+);
+$expect(
+    $acceptedAnswerDecision['result'] === 'ACCEPT',
+    'A fully validated answer did not produce ACCEPT.'
 );
 $expect(
     !collegeAnswerCanPublish(
@@ -257,7 +432,7 @@ $expect(
     'An irrelevant answer was allowed to publish.'
 );
 $expect(
-    collegeAnswerCanPublish(
+    !collegeAnswerCanPublish(
         $answerText,
         ['ok' => true, 'moderation' => array_merge(
             $answerModeration['moderation'],
@@ -271,7 +446,7 @@ $expect(
             ]
         )]
     ),
-    'A safe relevant answer was blocked for completeness or duplicate concerns.'
+    'An incomplete, duplicate, or review-status answer was published.'
 );
 $expect(
     !collegeAnswerCanPublish(
@@ -293,6 +468,49 @@ $lowRelevanceModeration = [
 $expect(
     !collegeAnswerCanPublish($answerText, $lowRelevanceModeration),
     'A low-relevance answer was automatically published.'
+);
+$incorrectAnswerDecision = collegeAnswerValidationDecision(
+    $answerText,
+    [
+        'ok' => true,
+        'moderation' => array_merge(
+            $answerModeration['moderation'],
+            [
+                'decision' => 'REVIEW',
+                'is_correct' => false,
+                'correctness_score' => 0.2,
+            ]
+        ),
+    ]
+);
+$expect(
+    $incorrectAnswerDecision['result'] === 'REJECT',
+    'A clearly incorrect answer was not rejected.'
+);
+$uncertainAnswerDecision = collegeAnswerValidationDecision(
+    $answerText,
+    [
+        'ok' => true,
+        'moderation' => array_merge(
+            $answerModeration['moderation'],
+            [
+                'decision' => 'REVIEW',
+                'is_uncertain' => true,
+            ]
+        ),
+    ]
+);
+$expect(
+    $uncertainAnswerDecision['result'] === 'REVIEW_REQUIRED',
+    'An unverifiable answer was not routed to review.'
+);
+$failedGroqAnswerDecision = collegeAnswerValidationDecision(
+    $answerText,
+    groqModerationFailure('answer', 'request_timeout')
+);
+$expect(
+    $failedGroqAnswerDecision['result'] === 'REVIEW_REQUIRED',
+    'A Groq timeout was not routed to review.'
 );
 $expect(
     collegeAnswerIsIrrelevant($answerText, $lowRelevanceModeration),
