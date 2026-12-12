@@ -40,7 +40,7 @@ $status = is_string($_GET['status'] ?? null)
     ? trim($_GET['status'])
     : 'PENDING';
 
-$status = in_array($status, $allowedStatuses, true)
+$status = $status === '' || in_array($status, $allowedStatuses, true)
     ? $status
     : 'PENDING';
 
@@ -145,9 +145,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             ? 'APPROVED'
             : 'REJECTED';
 
-        $publicationStatus = $answerStatus === 'Published'
-            ? 'APPROVED'
-            : 'REJECTED';
+        $publicationStatus = $answerStatus;
 
         try {
 
@@ -156,7 +154,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             /* FETCH ANSWER */
 
             $lookup = $pdo->prepare(
-                'SELECT question_id, status
+                'SELECT question_id, publication_status
                  FROM answers
                  WHERE id = :id
                  FOR UPDATE'
@@ -174,86 +172,97 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
             $questionId = (int)$answerDetails['question_id'];
 
-            /* UPDATE ANSWER STATUS */
+            $allowedCurrentStatuses = $action === 'approve'
+                ? ['PENDING', 'REJECTED']
+                : ['PENDING', 'APPROVED'];
 
-            $update = $pdo->prepare(
-                'UPDATE answers
-                 SET publication_status = :status
-                 WHERE id = :id'
-            );
-
-            $update->execute([
-                ':status' => $answerStatus,
-                ':id' => $answerId
-            ]);
-
-            /* UPDATE RELATED QUESTION STATUS */
-
-            if ($answerStatus === 'APPROVED') {
-
-                $questionUpdate = $pdo->prepare(
-                    "UPDATE questions
-                     SET status = 'Answered'
-                     WHERE id = :question_id
-                       AND status = 'Pending'"
-                );
-
-                $questionUpdate->execute([
-                    ':question_id' => $questionId
-                ]);
-
+            if (!in_array($answerDetails['publication_status'], $allowedCurrentStatuses, true)) {
+                $pdo->rollBack();
+                $_SESSION['flash_message'] =
+                    'The answer status changed. Refresh and try again.';
             } else {
+                /* UPDATE ANSWER STATUS */
 
-                /*
-                 * Return the question to Pending only when
-                 * no other published answers exist.
-                 *
-                 * Closed questions remain Closed.
-                 */
-
-                $questionUpdate = $pdo->prepare(
-                    "UPDATE questions
-                     SET status = 'Pending'
-                     WHERE id = :question_id
-                       AND status = 'Answered'
-                       AND NOT EXISTS (
-                           SELECT 1
-                           FROM answers
-                           WHERE question_id = :question_id
-                             AND status = 'Published'
-                       )"
+                $update = $pdo->prepare(
+                    'UPDATE answers
+                     SET publication_status = :status
+                     WHERE id = :id'
                 );
 
-                $questionUpdate->execute([
-                    ':question_id' => $questionId
+                $update->execute([
+                    ':status' => $answerStatus,
+                    ':id' => $answerId
                 ]);
+
+                /* UPDATE RELATED QUESTION STATUS */
+
+                if ($answerStatus === 'APPROVED') {
+
+                    $questionUpdate = $pdo->prepare(
+                        "UPDATE questions
+                         SET status = 'Answered'
+                         WHERE id = :question_id
+                           AND status = 'Pending'"
+                    );
+
+                    $questionUpdate->execute([
+                        ':question_id' => $questionId
+                    ]);
+
+                } else {
+
+                    /*
+                     * Return the question to Pending only when
+                     * no other published answers exist.
+                     *
+                     * Closed questions remain Closed.
+                     */
+
+                    $questionUpdate = $pdo->prepare(
+                        "UPDATE questions
+                         SET status = 'Pending'
+                         WHERE id = :question_id
+                           AND status = 'Answered'
+                           AND NOT EXISTS (
+                               SELECT 1
+                               FROM answers
+                               WHERE question_id = :question_id
+                                 AND publication_status = 'APPROVED'
+                           )"
+                    );
+
+                    $questionUpdate->execute([
+                        ':question_id' => $questionId
+                    ]);
+                }
+
+                /* RECORD ADMIN MODERATION EVENT */
+
+                $adminId = filter_var(
+                    $_SESSION['admin_id'] ?? null,
+                    FILTER_VALIDATE_INT,
+                    ['options' => ['min_range' => 1]]
+                );
+
+                recordModerationEvent(
+                    $pdo,
+                    'answer',
+                    (int)$answerId,
+                    'ADMIN',
+                    $publicationStatus,
+                    [],
+                    $adminId !== false ? (int)$adminId : null,
+                    $publicationStatus
+                );
+
+                $pdo->commit();
+
+                $_SESSION['flash_message'] = $action === 'reject'
+                    ? 'Answer hidden successfully.'
+                    : ($answerDetails['publication_status'] === 'REJECTED'
+                        ? 'Answer unhidden successfully.'
+                        : 'Answer published successfully.');
             }
-
-            /* RECORD ADMIN MODERATION EVENT */
-
-            $adminId = filter_var(
-                $_SESSION['admin_id'] ?? null,
-                FILTER_VALIDATE_INT,
-                ['options' => ['min_range' => 1]]
-            );
-
-            recordModerationEvent(
-                $pdo,
-                'answer',
-                (int)$answerId,
-                'ADMIN',
-                $publicationStatus,
-                [],
-                $adminId !== false ? (int)$adminId : null,
-                $publicationStatus
-            );
-
-            $pdo->commit();
-
-            $_SESSION['flash_message'] =
-                $answerStatus === 'APPROVED'
-                    ? 'Answer published successfully.'
-                    : 'Answer hidden successfully.';
 
         } catch (Throwable $exception) {
 
@@ -284,8 +293,11 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $redirectParams['category'] = $category;
     }
 
-    if ($status !== '') {
-        $redirectParams['status'] = $status;
+    $redirectParams['status'] = in_array($action, ['approve', 'reject'], true)
+        ? ''
+        : $status;
+    if ($perPage !== 10) {
+        $redirectParams['per_page'] = $perPage;
     }
 
     $redirectUrl = 'answers.php';
@@ -1098,35 +1110,44 @@ $answers = $stmt->fetchAll(PDO::FETCH_ASSOC);
 
                                         <td>
 
-                                            <form method="POST" class="status-form">
-
-                                                <input
-                                                    type="hidden"
-                                                    name="csrf_token"
-                                                    value="<?= e($csrfToken) ?>"
-                                                >
-
-                                                <input
-                                                    type="hidden"
-                                                    name="answer_id"
-                                                    value="<?= e($answer['id']) ?>"
-                                                >
-
-                                                <?php if ($answer['publication_status'] !== 'REJECTED'): ?>
-
+                                            <div class="answer-actions">
+                                                <?php if ($answer['publication_status'] === 'PENDING'): ?>
                                                     <button
-                                                        type="submit"
-                                                        name="action"
-                                                        value="reject"
-                                                        class="btn btn-sm btn-outline-danger"
-                                                        onclick="return confirm('Hide this answer?')"
+                                                        type="button"
+                                                        class="btn btn-sm btn-success answer-moderation-trigger"
+                                                        data-action="approve"
+                                                        data-operation="publish"
+                                                        data-answer-id="<?= e($answer['id']) ?>"
+                                                        data-answer-label="Answer #<?= e($answer['id']) ?>"
+                                                    >
+                                                        Publish
+                                                    </button>
+                                                <?php endif; ?>
+
+                                                <?php if (in_array($answer['publication_status'], ['PENDING', 'APPROVED'], true)): ?>
+                                                    <button
+                                                        type="button"
+                                                        class="btn btn-sm btn-outline-danger answer-moderation-trigger"
+                                                        data-action="reject"
+                                                        data-operation="hide"
+                                                        data-answer-id="<?= e($answer['id']) ?>"
+                                                        data-answer-label="Answer #<?= e($answer['id']) ?>"
                                                     >
                                                         Hide
                                                     </button>
-
+                                                <?php elseif ($answer['publication_status'] === 'REJECTED'): ?>
+                                                    <button
+                                                        type="button"
+                                                        class="btn btn-sm btn-outline-primary answer-moderation-trigger"
+                                                        data-action="approve"
+                                                        data-operation="unhide"
+                                                        data-answer-id="<?= e($answer['id']) ?>"
+                                                        data-answer-label="Answer #<?= e($answer['id']) ?>"
+                                                    >
+                                                        Unhide
+                                                    </button>
                                                 <?php endif; ?>
-
-                                            </form>
+                                            </div>
 
                                         </td>
 
@@ -1194,6 +1215,30 @@ $answers = $stmt->fetchAll(PDO::FETCH_ASSOC);
 
         </main>
 
+    </div>
+
+    <div class="modal fade" id="answerModerationModal" tabindex="-1" aria-labelledby="answerModerationTitle" aria-describedby="answerModerationMessage" aria-hidden="true">
+        <div class="modal-dialog modal-dialog-centered">
+            <div class="modal-content">
+                <form method="POST" id="answerModerationForm">
+                    <div class="modal-header">
+                        <h5 class="modal-title" id="answerModerationTitle"></h5>
+                        <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+                    </div>
+                    <div class="modal-body">
+                        <p id="answerModerationMessage" class="mb-2"></p>
+                        <strong id="answerModerationLabel"></strong>
+                    </div>
+                    <div class="modal-footer">
+                        <input type="hidden" name="csrf_token" value="<?= e($csrfToken) ?>">
+                        <input type="hidden" name="answer_id" id="answerModerationId">
+                        <input type="hidden" name="action" id="answerModerationAction">
+                        <button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal">Cancel</button>
+                        <button type="submit" class="btn btn-primary" id="answerModerationSubmit"></button>
+                    </div>
+                </form>
+            </div>
+        </div>
     </div>
 
     <div class="modal fade" id="userDetailsModal" tabindex="-1" aria-labelledby="userDetailsTitle" aria-hidden="true">

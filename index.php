@@ -820,66 +820,6 @@ img {
 }
 
 /* ==============================
-   ANNOUNCEMENTS
-================================= */
-
-.announcements {
-  background: var(--bg-app);
-}
-
-.announcement-grid {
-  display: grid;
-  grid-template-columns: 1.2fr .8fr;
-  gap: 28px;
-}
-
-.announcement-card {
-  background: var(--bg-surface);
-  border: 1px solid var(--border-default);
-  border-radius: var(--radius-lg);
-  padding: 30px;
-  transition: .2s ease;
-}
-
-.announcement-card:hover {
-  box-shadow: var(--shadow-md);
-  transform: translateY(-3px);
-}
-
-.announcement-tag {
-  display: inline-block;
-  padding: 6px 11px;
-  background: var(--bg-surface-muted);
-  color: var(--color-primary);
-  border-radius: 6px;
-  font-size: 11px;
-  font-weight: 800;
-  letter-spacing: .5px;
-  margin-bottom: 18px;
-}
-
-.announcement-card h3 {
-  font-size: 21px;
-  line-height: 1.5;
-  margin-bottom: 14px;
-}
-
-.announcement-card p {
-  color: var(--text-secondary);
-  font-size: 14px;
-  line-height: 1.9;
-  margin-bottom: 22px;
-}
-
-.announcement-meta {
-  font-size: 12px;
-  color: var(--text-muted);
-  display: flex;
-  align-items: center;
-  gap: 10px;
-}
-
-/* ==============================
    EVENTS
 ================================= */
 
@@ -1269,8 +1209,7 @@ img {
     flex-direction: column;
   }
 
-  .qa-verify-grid,
-  .announcement-grid {
+  .qa-verify-grid {
     grid-template-columns: 1fr;
     gap: 35px;
   }
@@ -1367,10 +1306,6 @@ img {
 
   .qa-verify-disclaimer {
     margin-left: 41px;
-  }
-
-  .announcement-card {
-    padding: 22px;
   }
 
   .event-card {
@@ -1564,19 +1499,6 @@ img {
       </article>
 
       <article class="channel-card">
-        <img class="channel-icon" src="https://images.unsplash.com/photo-1504711434969-e33886168f5c?auto=format&amp;fit=crop&amp;w=320&amp;h=320&amp;q=85" alt="Printed campus announcements displayed for students">
-        <h3>Campus Announcements</h3>
-        <p>
-          Stay updated with college notices, academic schedules,
-          important announcements, and campus information.
-        </p>
-        <div class="channel-footer">
-          <span>College updates</span>
-          <a href="#announcements">Explore →</a>
-        </div>
-      </article>
-
-      <article class="channel-card">
         <img class="channel-icon" src="https://images.unsplash.com/photo-1521737711867-e3b97375f902?auto=format&amp;fit=crop&amp;w=320&amp;h=320&amp;q=85" alt="Students meeting with professionals during a placement interview">
         <h3>Placements & Careers</h3>
         <p>
@@ -1746,74 +1668,6 @@ img {
 
 
 <!-- ==============================
-     ANNOUNCEMENTS
-================================= -->
-
-<section class="section announcements" id="announcements">
-  <div class="container">
-
-    <div class="section-heading">
-      <div>
-        <div class="eyebrow">Stay in the loop</div>
-        <h2>What's happening at AITAM?</h2>
-        <p>
-          A dedicated space for important campus updates,
-          notices, and information from the college community.
-        </p>
-      </div>
-
-      <a href="#events" class="btn btn-outline">
-        View Events →
-      </a>
-    </div>
-
-    <div class="announcement-grid">
-
-      <article class="announcement-card">
-        <span class="announcement-tag">CAMPUS COMMUNITY</span>
-
-        <h3>
-          Welcome to AITAM Slack — your college community starts here.
-        </h3>
-
-        <p>
-          Connect with fellow students, faculty, and alumni.
-          Explore academic channels, campus updates, career resources,
-          and opportunities to collaborate with the AITAM community.
-        </p>
-
-        <div class="announcement-meta">
-          <span>✦</span>
-          <span>AITAM Slack Community</span>
-        </div>
-      </article>
-
-      <article class="announcement-card">
-        <span class="announcement-tag">COMMUNITY UPDATES</span>
-
-        <h3>
-          Stay connected with campus information.
-        </h3>
-
-        <p>
-          Use the announcements channel to access college notices,
-          academic updates, and important information shared by
-          authorized college administrators.
-        </p>
-
-        <div class="announcement-meta">
-          <span>📢</span>
-          <span>Campus Announcements</span>
-        </div>
-      </article>
-
-    </div>
-
-  </div>
-</section>
-
-
-<!-- ==============================
      EVENTS
 ================================= -->
 
@@ -1928,7 +1782,7 @@ img {
   <div class="search-box">
     <form id="searchForm">
       <input type="search" id="siteSearch"
-             placeholder="Search channels, events, announcements..."
+             placeholder="Search channels and events..."
              aria-label="Search website">
     </form>
     <p>Press Enter to search this page.</p>
@@ -2034,7 +1888,7 @@ document.getElementById("searchForm").addEventListener("submit", event => {
   if (!query) return;
 
   const searchableElements = document.querySelectorAll(
-    ".channel-card, .announcement-card, .event-card, .qa-verify-copy"
+    ".channel-card, .event-card, .qa-verify-copy"
   );
 
   let matchFound = false;

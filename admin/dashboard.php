@@ -7,7 +7,9 @@ $counts = [
     'active_users' => null,
     'blocked_users' => null,
     'questions' => null,
+    'published_questions' => null,
     'answers' => null,
+    'total_answers' => null,
     'reported_questions' => null,
     'reported_answers' => null,
 ];
@@ -31,41 +33,31 @@ try {
     // Keep the approved-answer metric unavailable if answer data cannot be queried.
 }
 
-$recentUsers = [];
-$recentQuestions = [];
-$recentAnnouncements = [];
+try {
+    $counts['published_questions'] = (int)$pdo->query(
+        "SELECT COUNT(*)
+         FROM questions q
+         INNER JOIN moderation_events current_review
+             ON current_review.id = (
+                 SELECT MAX(me.id)
+                 FROM moderation_events me
+                 WHERE me.content_type = 'question'
+                   AND me.content_id = q.id
+             )
+         WHERE current_review.publication_status = 'APPROVED'"
+    )->fetchColumn();
+} catch (PDOException $exception) {
+    error_log('Dashboard published-question count failed: ' . $exception->getMessage());
+}
 
 try {
-    $recentUsers = $pdo->query(
-        'SELECT id, name, email, status, created_at
-         FROM users
-         ORDER BY created_at DESC
-         LIMIT 5'
-    )->fetchAll(PDO::FETCH_ASSOC);
-
-    $recentQuestions = $pdo->query(
-        'SELECT q.id, q.question_title, q.status, q.created_at, u.name AS author_name
-         FROM questions q
-         LEFT JOIN users u ON u.id = q.user_id
-         ORDER BY q.created_at DESC
-         LIMIT 5'
-    )->fetchAll(PDO::FETCH_ASSOC);
-
-    $recentAnnouncements = $pdo->query(
-        'SELECT id, title, description, status, created_at
-         FROM announcements
-         WHERE status = \'published\'
-         ORDER BY created_at DESC
-         LIMIT 5'
-    )->fetchAll(PDO::FETCH_ASSOC);
+    $counts['total_answers'] = (int)$pdo->query(
+        'SELECT COUNT(*) FROM answers'
+    )->fetchColumn();
 } catch (PDOException $exception) {
-    // Empty-state sections remain honest if a section cannot be queried.
+    error_log('Dashboard total-answer count failed: ' . $exception->getMessage());
 }
 
-function e($value)
-{
-    return htmlspecialchars((string)($value ?? ''), ENT_QUOTES, 'UTF-8');
-}
 ?>
 <!DOCTYPE html>
 <html lang="en">
@@ -154,6 +146,26 @@ function e($value)
                     </div>
                 </a>
 
+                <a href="questions.php" class="dashboard-card">
+                    <div class="card-icon questions-icon">
+                        <i class="bi bi-patch-check-fill"></i>
+                    </div>
+                    <div class="card-details">
+                        <p>Published Questions</p>
+                        <h3><?= $counts['published_questions'] === null ? 'Unavailable' : (int)$counts['published_questions'] ?></h3>
+                    </div>
+                </a>
+
+                <a href="answers.php" class="dashboard-card">
+                    <div class="card-icon answers-icon">
+                        <i class="bi bi-chat-left-text"></i>
+                    </div>
+                    <div class="card-details">
+                        <p>Total Answers</p>
+                        <h3><?= $counts['total_answers'] === null ? 'Unavailable' : (int)$counts['total_answers'] ?></h3>
+                    </div>
+                </a>
+
                 <a href="answers.php" class="dashboard-card">
                     <div class="card-icon answers-icon">
                         <i class="bi bi-chat-left-text-fill"></i>
@@ -185,99 +197,6 @@ function e($value)
                 </a>
 
             </div>
-
-            <section class="dashboard-announcements">
-                <div class="announcements-header">
-                    <div>
-                        <h4>Recent Announcements</h4>
-                        <p>Latest published updates from the database.</p>
-                    </div>
-                    <a href="announcements.php" class="view-all-btn">
-                        View All <i class="bi bi-arrow-right"></i>
-                    </a>
-                </div>
-
-                <div class="announcements-list">
-                    <?php if ($recentAnnouncements === []): ?>
-                        <div class="announcement-empty">
-                            <i class="bi bi-megaphone"></i>
-                            <h5>No Published Announcements</h5>
-                        </div>
-                    <?php else: ?>
-                        <?php foreach ($recentAnnouncements as $announcement): ?>
-                            <div class="announcement-item">
-                                <div class="announcement-icon"><i class="bi bi-megaphone-fill"></i></div>
-                                <div class="announcement-details">
-                                    <h5><?= e($announcement['title']) ?></h5>
-                                    <p><?= e($announcement['description']) ?></p>
-                                    <div class="announcement-meta">
-                                        <span><i class="bi bi-calendar3"></i>
-                                            <?= e(date('d F Y', strtotime($announcement['created_at']))) ?>
-                                        </span>
-                                        <span class="announcement-status published">Published</span>
-                                    </div>
-                                </div>
-                            </div>
-                        <?php endforeach; ?>
-                    <?php endif; ?>
-                </div>
-            </section>
-
-            <div class="row g-3 mt-1">
-                <div class="col-lg-6">
-                    <section class="dashboard-announcements">
-                        <div class="announcements-header"><div><h4>Recent Users</h4></div></div>
-                        <div class="announcements-list">
-                            <?php if ($recentUsers === []): ?>
-                                <div class="announcement-empty"><h5>No Users Yet</h5></div>
-                            <?php else: ?>
-                                <?php foreach ($recentUsers as $user): ?>
-                                    <div class="announcement-item">
-                                        <div class="announcement-details">
-                                            <h5><?= e($user['name'] ?: 'Unnamed User') ?></h5>
-                                            <p><?= e($user['email']) ?> - <?= e(ucfirst($user['status'])) ?></p>
-                                        </div>
-                                    </div>
-                                <?php endforeach; ?>
-                            <?php endif; ?>
-                        </div>
-                    </section>
-                </div>
-                <div class="col-lg-6">
-                    <section class="dashboard-announcements">
-                        <div class="announcements-header"><div><h4>Recent Questions</h4></div></div>
-                        <div class="announcements-list">
-                            <?php if ($recentQuestions === []): ?>
-                                <div class="announcement-empty"><h5>No Questions Yet</h5></div>
-                            <?php else: ?>
-                                <?php foreach ($recentQuestions as $question): ?>
-                                    <div class="announcement-item">
-                                        <div class="announcement-details">
-                                            <h5><?= e($question['question_title']) ?></h5>
-                                            <p><?= e($question['author_name'] ?: 'Unknown author') ?> - <?= e($question['status']) ?></p>
-                                        </div>
-                                    </div>
-                                <?php endforeach; ?>
-                            <?php endif; ?>
-                        </div>
-                    </section>
-                </div>
-                <div class="col-lg-6">
-                    <section class="dashboard-announcements">
-                        <div class="announcements-header"><div><h4>Recent Answers</h4></div></div>
-                        <div class="announcements-list">
-                            <div class="announcement-empty">
-                                <i class="bi bi-chat-left-text"></i>
-                                <h5>Answers Unavailable</h5>
-                                <p>The existing database does not contain an <code>answers</code> table.</p>
-                                <a href="answers.php">Open Answer Management</a>
-                            </div>
-                        </div>
-                    </section>
-                </div>
-            </div>
-
-
 
         </main>
     </div>

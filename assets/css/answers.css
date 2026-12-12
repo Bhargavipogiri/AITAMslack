@@ -260,31 +260,15 @@
    STATUS UPDATE FORM
 ===================================== */
 
-.answers-page .status-form {
+.answers-page .answer-actions {
     min-width: 110px;
     display: flex;
     flex-direction: column;
     gap: 6px;
 }
 
-.answers-page .status-form select {
-    margin-bottom: 6px;
-    font-size: 12px;
-}
-
-.answers-page .update-btn {
+.answers-page .answer-actions button {
     width: 100%;
-    background: var(--secondary-color);
-    color: #fff;
-    border: none;
-    padding: 7px;
-    border-radius: 5px;
-    font-size: 12px;
-    cursor: pointer;
-}
-
-.answers-page .update-btn:hover {
-    background: var(--primary-color);
 }
 
 /* =====================================

@@ -20,11 +20,19 @@ require_once __DIR__ . '/includes/user-restrictions.php';
 |--------------------------------------------------------------------------
 | QUESTION MANAGEMENT FILTER
 |--------------------------------------------------------------------------
-| This page displays only approved questions.
-| Approval can come from AI or an administrator.
+| Show all questions by default so status changes remain visible.
 */
 
-$status = 'APPROVED';
+$statusLabels = [
+    'all' => 'All',
+    'APPROVED' => 'Published',
+    'PENDING' => 'Pending',
+    'REJECTED' => 'Rejected',
+];
+$requestedStatus = $_GET['status'] ?? 'all';
+$status = is_string($requestedStatus) && array_key_exists($requestedStatus, $statusLabels)
+    ? $requestedStatus
+    : 'all';
 
 $search = is_string($_GET['search'] ?? null)
     ? trim($_GET['search'])
@@ -138,23 +146,41 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 throw new RuntimeException('Question not found.');
             }
 
-            recordModerationEvent(
-                $pdo,
-                'question',
-                (int)$questionId,
-                'ADMIN',
-                $publicationStatus,
-                [],
-                (int)($_SESSION['admin_id'] ?? 0),
-                $publicationStatus
+            $currentReview = $pdo->prepare(
+                'SELECT publication_status
+                 FROM moderation_events
+                 WHERE content_type = \'question\'
+                   AND content_id = :id
+                 ORDER BY id DESC
+                 LIMIT 1'
             );
+            $currentReview->execute([':id' => $questionId]);
+            $currentStatus = $currentReview->fetchColumn();
+            $expectedStatus = $action === 'approve' ? 'REJECTED' : 'APPROVED';
 
-            $pdo->commit();
+            if ($currentStatus !== $expectedStatus) {
+                $pdo->rollBack();
+                $_SESSION['flash_message'] =
+                    'The question status changed. Refresh and try again.';
+            } else {
+                recordModerationEvent(
+                    $pdo,
+                    'question',
+                    (int)$questionId,
+                    'ADMIN',
+                    $publicationStatus,
+                    [],
+                    (int)($_SESSION['admin_id'] ?? 0),
+                    $publicationStatus
+                );
 
-            $_SESSION['flash_message'] =
-                $action === 'approve'
-                    ? 'Question approved successfully.'
-                    : 'Question rejected successfully.';
+                $pdo->commit();
+
+                $_SESSION['flash_message'] =
+                    $action === 'approve'
+                        ? 'Question rejection undone successfully.'
+                        : 'Question rejected successfully.';
+            }
 
         } catch (Throwable $exception) {
 
@@ -173,12 +199,21 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         }
     }
 
-    $redirectUrl = 'questions.php';
-
+    $redirectParams = [];
     if ($search !== '') {
-        $redirectUrl .= '?' . http_build_query([
-            'search' => $search
-        ]);
+        $redirectParams['search'] = $search;
+    }
+    if (in_array($action, ['approve', 'reject'], true)) {
+        $redirectParams['status'] = 'all';
+    } elseif ($status !== 'all') {
+        $redirectParams['status'] = $status;
+    }
+    if ($perPage !== 10) {
+        $redirectParams['per_page'] = $perPage;
+    }
+    $redirectUrl = 'questions.php';
+    if ($redirectParams !== []) {
+        $redirectUrl .= '?' . http_build_query($redirectParams);
     }
 
     header('Location: ' . $redirectUrl);
@@ -188,7 +223,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
 /*
 |--------------------------------------------------------------------------
-| SEARCH AND APPROVED-ONLY FILTER
+| SEARCH AND PUBLICATION-STATUS FILTERS
 |--------------------------------------------------------------------------
 */
 
@@ -212,23 +247,14 @@ if ($search !== '') {
     $params[':user_id'] = $keyword;
 }
 
-/*
- * IMPORTANT:
- * Only the latest APPROVED moderation event is displayed.
- *
- * AI APPROVED  -> displayed
- * ADMIN APPROVED -> displayed
- * PENDING      -> hidden
- * REJECTED     -> hidden
- * REVIEW       -> hidden
- * FAILED       -> hidden
- */
+if ($status !== 'all') {
+    $where[] = "COALESCE(current_review.publication_status, 'PENDING') = :status";
+    $params[':status'] = $status;
+}
 
-$where[] = "
-    current_review.publication_status = 'APPROVED'
-";
-
-$whereSql = ' WHERE ' . implode(' AND ', $where);
+$whereSql = $where === []
+    ? ''
+    : ' WHERE ' . implode(' AND ', $where);
 
 
 /*
@@ -593,7 +619,7 @@ $hiddenQuestions = (int)($stats['hidden_questions'] ?? 0);
 
             <h2>Question Management</h2>
 
-            <p>View and manage AI-approved and admin-approved questions</p>
+            <p>Review and filter questions by publication status</p>
 
         </div>
 
@@ -657,9 +683,9 @@ $hiddenQuestions = (int)($stats['hidden_questions'] ?? 0);
 
             <div class="panel-heading">
 
-                <h4>Approved Questions</h4>
+                <h4><?= e($statusLabels[$status]) ?> Questions</h4>
 
-                <p>Only approved questions are displayed here</p>
+                <p>Filter questions by publication status or search their title, description, category, or author ID.</p>
 
             </div>
 
@@ -670,16 +696,16 @@ $hiddenQuestions = (int)($stats['hidden_questions'] ?? 0);
                 <input
                     type="search"
                     name="search"
-                    placeholder="Search approved questions..."
+                    placeholder="Search questions..."
                     value="<?= e($search) ?>"
                 >
 
-                <select name="status" disabled>
-
-                    <option value="APPROVED" selected>
-                        Approved Questions Only
-                    </option>
-
+                <select name="status" aria-label="Filter by publication status">
+                    <?php foreach ($statusLabels as $statusValue => $statusLabel): ?>
+                        <option value="<?= e($statusValue) ?>" <?= $status === $statusValue ? 'selected' : '' ?>>
+                            <?= e($statusLabel) ?> Questions
+                        </option>
+                    <?php endforeach; ?>
                 </select>
 
                 <button type="submit">
@@ -888,38 +914,19 @@ $hiddenQuestions = (int)($stats['hidden_questions'] ?? 0);
 
                                     <div class="question-actions">
 
-                                        <?php if ($currentStatus !== 'REJECTED'): ?>
+                                        <?php if (in_array($currentStatus, ['APPROVED', 'REJECTED'], true)): ?>
 
-                                            <form method="POST">
-
-                                                <input
-                                                    type="hidden"
-                                                    name="csrf_token"
-                                                    value="<?= e($csrfToken) ?>"
-                                                >
-
-                                                <input
-                                                    type="hidden"
-                                                    name="question_id"
-                                                    value="<?= e($question["id"]) ?>"
-                                                >
-
-                                                <input
-                                                    type="hidden"
-                                                    name="action"
-                                                    value="reject"
-                                                >
-
-                                                <button
-                                                    type="submit"
-                                                    class="hide-btn"
-                                                    title="Reject Question"
-                                                    onclick="return confirm('Reject this question?')"
-                                                >
-                                                    <i class="bi bi-eye-slash"></i>
-                                                </button>
-
-                                            </form>
+                                            <button
+                                                type="button"
+                                                class="question-moderation-trigger <?= $currentStatus === 'REJECTED' ? 'publish-btn' : 'hide-btn' ?>"
+                                                data-action="<?= $currentStatus === 'REJECTED' ? 'approve' : 'reject' ?>"
+                                                data-question-id="<?= e($question['id']) ?>"
+                                                data-question-title="<?= e($question['question_title']) ?>"
+                                                title="<?= $currentStatus === 'REJECTED' ? 'Undo Rejection' : 'Reject Question' ?>"
+                                                aria-label="<?= $currentStatus === 'REJECTED' ? 'Undo rejection and restore question' : 'Reject question' ?>"
+                                            >
+                                                <i class="bi <?= $currentStatus === 'REJECTED' ? 'bi-arrow-counterclockwise' : 'bi-eye-slash' ?>"></i>
+                                            </button>
 
                                         <?php endif; ?>
 
@@ -936,7 +943,7 @@ $hiddenQuestions = (int)($stats['hidden_questions'] ?? 0);
                         <tr>
 
                             <td colspan="9" class="text-center">
-                                No approved questions found.
+                                No questions found for this search and status.
                             </td>
 
                         </tr>
@@ -953,6 +960,7 @@ $hiddenQuestions = (int)($stats['hidden_questions'] ?? 0);
                 <div class="admin-pagination-left">
                     <form method="GET" class="admin-pagination-size">
                         <input type="hidden" name="search" value="<?= e($search) ?>">
+                        <input type="hidden" name="status" value="<?= e($status) ?>">
                         <label for="questionsPerPage">Rows per page:</label>
                         <select id="questionsPerPage" name="per_page" onchange="this.form.submit()">
                             <?php foreach ($allowedPageSizes as $pageSize): ?>
@@ -968,13 +976,13 @@ $hiddenQuestions = (int)($stats['hidden_questions'] ?? 0);
                 </div>
                 <nav class="admin-page-controls" aria-label="Question table pagination">
                     <?php if ($page > 1): ?>
-                        <a class="admin-pagination-link" href="?<?= e(http_build_query(['search' => $search, 'per_page' => $perPage, 'page' => $page - 1])) ?>">Previous</a>
+                        <a class="admin-pagination-link" href="?<?= e(http_build_query(['search' => $search, 'status' => $status, 'per_page' => $perPage, 'page' => $page - 1])) ?>">Previous</a>
                     <?php else: ?>
                         <span class="admin-pagination-link is-disabled" aria-disabled="true">Previous</span>
                     <?php endif; ?>
                     <span class="admin-pagination-link is-current" aria-current="page"><?= e($page) ?> / <?= e($totalPages) ?></span>
                     <?php if ($page < $totalPages): ?>
-                        <a class="admin-pagination-link" href="?<?= e(http_build_query(['search' => $search, 'per_page' => $perPage, 'page' => $page + 1])) ?>">Next</a>
+                        <a class="admin-pagination-link" href="?<?= e(http_build_query(['search' => $search, 'status' => $status, 'per_page' => $perPage, 'page' => $page + 1])) ?>">Next</a>
                     <?php else: ?>
                         <span class="admin-pagination-link is-disabled" aria-disabled="true">Next</span>
                     <?php endif; ?>
@@ -985,6 +993,30 @@ $hiddenQuestions = (int)($stats['hidden_questions'] ?? 0);
 
     </main>
 
+</div>
+
+<div class="modal fade" id="questionModerationModal" tabindex="-1" aria-labelledby="questionModerationTitle" aria-describedby="questionModerationMessage" aria-hidden="true">
+    <div class="modal-dialog modal-dialog-centered">
+        <div class="modal-content">
+            <form method="POST" id="questionModerationForm">
+                <div class="modal-header">
+                    <h5 class="modal-title" id="questionModerationTitle"></h5>
+                    <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+                </div>
+                <div class="modal-body">
+                    <p id="questionModerationMessage" class="mb-2"></p>
+                    <strong id="questionModerationName" class="text-break"></strong>
+                </div>
+                <div class="modal-footer">
+                    <input type="hidden" name="csrf_token" value="<?= e($csrfToken) ?>">
+                    <input type="hidden" name="question_id" id="questionModerationId">
+                    <input type="hidden" name="action" id="questionModerationAction">
+                    <button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal">Cancel</button>
+                    <button type="submit" class="btn btn-danger" id="questionModerationSubmit"></button>
+                </div>
+            </form>
+        </div>
+    </div>
 </div>
 
 <div class="modal fade" id="userDetailsModal" tabindex="-1" aria-labelledby="userDetailsTitle" aria-hidden="true">
@@ -1041,11 +1073,40 @@ $hiddenQuestions = (int)($stats['hidden_questions'] ?? 0);
     document.addEventListener('DOMContentLoaded', function () {
         const detailsModal = document.getElementById('userDetailsModal');
         const restrictionModal = document.getElementById('userRestrictionModal');
+        const moderationModal = document.getElementById('questionModerationModal');
+        const moderationForm = document.getElementById('questionModerationForm');
+        const moderationTitle = document.getElementById('questionModerationTitle');
+        const moderationMessage = document.getElementById('questionModerationMessage');
+        const moderationName = document.getElementById('questionModerationName');
+        const moderationAction = document.getElementById('questionModerationAction');
+        const moderationSubmit = document.getElementById('questionModerationSubmit');
         const restrictionForm = document.getElementById('userRestrictionForm');
         const restrictionTitle = document.getElementById('userRestrictionTitle');
         const restrictionMessage = document.getElementById('restrictionMessage');
         const restrictionAction = document.getElementById('restrictionAction');
         const restrictionSubmit = document.getElementById('restrictionSubmit');
+
+        document.querySelectorAll('.question-moderation-trigger').forEach(function (button) {
+            button.addEventListener('click', function () {
+                const undoing = button.dataset.action === 'approve';
+                moderationTitle.textContent = undoing ? 'Undo Rejection' : 'Reject Question';
+                moderationMessage.textContent = undoing
+                    ? 'Undo this rejection and restore the question?'
+                    : 'Are you sure you want to reject this question?';
+                moderationName.textContent = button.dataset.questionTitle || '';
+                moderationAction.value = button.dataset.action;
+                document.getElementById('questionModerationId').value = button.dataset.questionId || '';
+                moderationSubmit.textContent = undoing ? 'Restore Question' : 'Reject Question';
+                moderationSubmit.classList.toggle('btn-danger', !undoing);
+                moderationSubmit.classList.toggle('btn-primary', undoing);
+                window.bootstrap.Modal.getOrCreateInstance(moderationModal).show();
+            });
+        });
+
+        moderationForm.addEventListener('submit', function () {
+            moderationSubmit.disabled = true;
+            moderationSubmit.textContent = 'Processing...';
+        });
 
         document.querySelectorAll('.user-details-trigger').forEach(function (button) {
             button.addEventListener('click', function () {

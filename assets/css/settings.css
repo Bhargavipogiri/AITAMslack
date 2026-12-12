@@ -191,50 +191,6 @@
     color: var(--color-white);
 }
 
-.security-coming-soon {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 16px;
-    padding: 18px;
-    background: var(--bg-surface-muted);
-    border-radius: var(--radius-md);
-}
-
-.security-info {
-    display: flex;
-    align-items: center;
-    gap: 14px;
-}
-
-.security-info > i {
-    font-size: 23px;
-    color: var(--color-primary);
-}
-
-.security-info h6 {
-    color: var(--text-primary);
-    font-size: 14px;
-    font-weight: 600;
-    margin: 0 0 5px;
-}
-
-.security-info p {
-    color: var(--text-secondary);
-    font-size: 12px;
-    margin: 0;
-}
-
-.coming-soon-badge {
-    color: var(--color-warning);
-    background: rgba(183, 121, 31, 0.10);
-    padding: 6px 10px;
-    border-radius: 20px;
-    font-size: 11px;
-    font-weight: 600;
-    white-space: nowrap;
-}
-
 @media (max-width: 768px) {
     .settings-card {
         padding: 18px;
@@ -256,11 +212,6 @@
 
     .settings-card-header {
         align-items: flex-start;
-    }
-
-    .security-coming-soon {
-        align-items: flex-start;
-        flex-direction: column;
     }
 
     .settings-actions .settings-save-btn {

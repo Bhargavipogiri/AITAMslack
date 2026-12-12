@@ -365,35 +365,6 @@ $allowRegistration = $platformSettings["allow_registration"] ?? "1";
 
             </section>
 
-            <!-- Account Security -->
-
-            <section class="settings-card">
-
-                <div class="settings-card-header">
-                    <div class="settings-icon">
-                        <i class="bi bi-shield-lock"></i>
-                    </div>
-
-                    <div>
-                        <h4>Account Security</h4>
-                        <p>Manage administrator account security.</p>
-                    </div>
-                </div>
-
-                <div class="security-coming-soon">
-                    <div class="security-info">
-                        <i class="bi bi-lock"></i>
-                        <div>
-                            <h6>Change Password</h6>
-                            <p>This feature will be available after admin login functionality is implemented.</p>
-                        </div>
-                    </div>
-
-                    <span class="coming-soon-badge">Coming Soon</span>
-                </div>
-
-            </section>
-
         </main>
 
     </div>

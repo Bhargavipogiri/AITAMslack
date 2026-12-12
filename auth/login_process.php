@@ -46,7 +46,7 @@ try {
 
     // Administrator login
     $adminStmt = $pdo->prepare(
-        'SELECT id, name, email, password, status
+        'SELECT id, name, email, password, status, profile_image
          FROM admin_users
          WHERE email = :email
          LIMIT 1'
@@ -84,6 +84,7 @@ try {
         $_SESSION['admin_name'] = $admin['name'];
         $_SESSION['admin_email'] = $admin['email'];
         $_SESSION['admin_status'] = $admin['status'];
+        $_SESSION['admin_profile_image'] = $admin['profile_image'] ?? '';
 
         header('Location: ../admin/dashboard.php');
         exit;
@@ -125,7 +126,8 @@ try {
         $_SESSION['admin_id'],
         $_SESSION['admin_name'],
         $_SESSION['admin_email'],
-        $_SESSION['admin_status']
+        $_SESSION['admin_status'],
+        $_SESSION['admin_profile_image']
     );
 
     // Store normal user session details
