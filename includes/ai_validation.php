@@ -115,8 +115,11 @@ function collegeAnswerCanPublish(array $validation, array $moderation): bool
     $moderationResult = $moderation['moderation'] ?? null;
 
     return is_array($moderationResult) &&
+        ($moderationResult['decision'] ?? null) === 'APPROVED' &&
         answerSafetyPassed($moderationResult) &&
-        collegeAnswerModerationRelevancePassed($moderationResult);
+        collegeAnswerModerationRelevancePassed($moderationResult) &&
+        answerQualityPassed($moderationResult) &&
+        answerViolationsConsistent($moderationResult);
 }
 
 function collegeAnswerIsIrrelevant(array $validation, array $moderation): bool
@@ -139,6 +142,81 @@ function collegeAnswerModerationRelevancePassed(array $moderation): bool
     return answerRelevancePassed($moderation);
 }
 
+function collegeAnswerValidationDecision(
+    array $validation,
+    array $moderation
+): array {
+    if (empty($moderation['ok'])) {
+        return [
+            'result' => 'REVIEW_REQUIRED',
+            'explanation' => 'AI validation could not be completed. The answer was retained for review.',
+        ];
+    }
+
+    $moderationResult = $moderation['moderation'] ?? null;
+
+    if (!is_array($moderationResult)) {
+        return [
+            'result' => 'REVIEW_REQUIRED',
+            'explanation' => 'AI validation returned an incomplete result. The answer was retained for review.',
+        ];
+    }
+
+    $explanation = trim((string)($moderationResult['reason'] ?? ''));
+    $explanation = preg_replace('/[\r\n\t]+/', ' ', $explanation) ?? '';
+    $explanation = substr($explanation, 0, 600);
+    if ($explanation === '') {
+        $explanation = 'The answer needs additional validation.';
+    }
+
+    if (($validation['result'] ?? null) === 'IRRELEVANT') {
+        $explanation = (string)($validation['reason'] ?? $explanation);
+    }
+
+    $isUnsafe =
+        ($moderationResult['is_safe'] ?? null) === false ||
+        ($moderationResult['is_vulgar'] ?? null) === true ||
+        ($moderationResult['is_abusive'] ?? null) === true ||
+        ($moderationResult['is_hateful'] ?? null) === true ||
+        ($moderationResult['is_harmful'] ?? null) === true ||
+        ($moderationResult['is_threatening'] ?? null) === true;
+
+    if (
+        collegeAnswerIsIrrelevant($validation, $moderation) ||
+        ($moderationResult['decision'] ?? null) === 'REJECTED' ||
+        ($moderationResult['is_spam'] ?? null) === true ||
+        ($moderationResult['is_meaningful'] ?? null) === false ||
+        $isUnsafe ||
+        (
+            ($moderationResult['is_correct'] ?? null) === false &&
+            ($moderationResult['is_uncertain'] ?? null) !== true
+        )
+    ) {
+        return [
+            'result' => 'REJECT',
+            'explanation' => $explanation,
+        ];
+    }
+
+    if (
+        ($validation['result'] ?? null) !== 'RELEVANT' ||
+        ($moderationResult['is_uncertain'] ?? null) === true ||
+        ($moderationResult['potentially_misleading'] ?? null) === true ||
+        ($moderationResult['decision'] ?? null) !== 'APPROVED' ||
+        !collegeAnswerCanPublish($validation, $moderation)
+    ) {
+        return [
+            'result' => 'REVIEW_REQUIRED',
+            'explanation' => $explanation,
+        ];
+    }
+
+    return [
+        'result' => 'ACCEPT',
+        'explanation' => $explanation,
+    ];
+}
+
 function collegeAnswerCanUseRelevanceFallback(array $validation, array $moderation): bool
 {
     if (
@@ -155,8 +233,11 @@ function collegeAnswerCanUseRelevanceFallback(array $validation, array $moderati
     $moderationResult = $moderation['moderation'] ?? null;
 
     return is_array($moderationResult) &&
+        ($moderationResult['decision'] ?? null) === 'APPROVED' &&
         answerSafetyPassed($moderationResult) &&
-        collegeAnswerModerationRelevancePassed($moderationResult);
+        collegeAnswerModerationRelevancePassed($moderationResult) &&
+        answerQualityPassed($moderationResult) &&
+        answerViolationsConsistent($moderationResult);
 }
 
 function collegeValidationRateLimitAllowed(int $userId, string $contentType): bool

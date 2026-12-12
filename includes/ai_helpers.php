@@ -515,6 +515,94 @@ function questionQualityPassed(array $moderation): bool
         && (float)($moderation['confidence'] ?? 0) >= 0.70;
 }
 
+function questionModerationInput(
+    string $title,
+    string $body,
+    string $selectedCategory,
+    array $possibleDuplicates = []
+): array {
+    return [
+        'title' => $title,
+        'body' => $body,
+        'selected_category' => $selectedCategory,
+        'possible_duplicates' => array_slice($possibleDuplicates, 0, 5),
+    ];
+}
+
+function questionValidationDecision(
+    array $validation,
+    array $moderation,
+    string $selectedCategory
+): array {
+    if (empty($moderation['ok'])) {
+        return [
+            'result' => 'REVIEW_REQUIRED',
+            'explanation' => 'AI validation is unavailable. Please try again later.',
+        ];
+    }
+
+    $result = $validation['result'] ?? null;
+
+    if (in_array($result, ['IRRELEVANT', 'NEEDS_CLARIFICATION'], true)) {
+        return [
+            'result' => 'REJECT',
+            'explanation' => (string)($validation['reason'] ?? 'The question is not clear and relevant to AITAM.'),
+        ];
+    }
+
+    $moderationResult = $moderation['moderation'] ?? null;
+
+    if (!is_array($moderationResult)) {
+        return [
+            'result' => 'REVIEW_REQUIRED',
+            'explanation' => 'AI validation returned an incomplete result. Please try again later.',
+        ];
+    }
+
+    $modelResult = $moderationResult['validation_result'] ?? null;
+    $explanation = trim((string)($moderationResult['explanation'] ?? ''));
+    if ($explanation === '') {
+        $explanation = trim((string)($moderationResult['reason'] ?? ''));
+    }
+    $explanation = preg_replace('/[\r\n\t]+/', ' ', $explanation) ?? '';
+    $explanation = substr($explanation, 0, 300);
+    if ($explanation === '') {
+        $explanation = 'The question could not be validated.';
+    }
+
+    if (
+        $modelResult === 'REJECT' ||
+        ($moderationResult['is_meaningful'] ?? null) === false ||
+        ($moderationResult['is_spam'] ?? null) === true ||
+        ($moderationResult['is_college_related'] ?? null) === false ||
+        ($moderationResult['is_relevant_to_selected_category'] ?? null) === false ||
+        ($moderationResult['decision'] ?? null) === 'REJECTED'
+    ) {
+        return [
+            'result' => 'REJECT',
+            'explanation' => $explanation,
+        ];
+    }
+
+    if (
+        collegeQuestionValidationBlocksSubmission($validation) ||
+        $modelResult !== 'ACCEPT' ||
+        ($moderationResult['decision'] ?? null) !== 'APPROVED' ||
+        !collegeQuestionModerationMatchesCategory($moderation, $selectedCategory) ||
+        !questionQualityPassed($moderationResult)
+    ) {
+        return [
+            'result' => 'REVIEW_REQUIRED',
+            'explanation' => $explanation,
+        ];
+    }
+
+    return [
+        'result' => 'ACCEPT',
+        'explanation' => $explanation,
+    ];
+}
+
 function answerSafetyPassed(array $moderation): bool
 {
     return moderationSafetyPassed($moderation)
@@ -559,6 +647,10 @@ function answerViolationsConsistent(array $moderation): bool
 function finalModerationDecision(string $contentType, array $moderation): string
 {
     if ($contentType === 'question') {
+        if (($moderation['decision'] ?? null) === 'REJECTED') {
+            return 'REJECTED';
+        }
+
         $checksPassed =
             moderationSafetyPassed($moderation)
             && questionRelevancePassed($moderation)
@@ -568,6 +660,10 @@ function finalModerationDecision(string $contentType, array $moderation): string
     }
 
     if ($contentType === 'answer') {
+        if (($moderation['decision'] ?? null) === 'REJECTED') {
+            return 'REJECTED';
+        }
+
         $checksPassed =
             answerSafetyPassed($moderation)
             && answerRelevancePassed($moderation)
@@ -609,7 +705,9 @@ function validateModerationResponse(mixed $response, string $contentType): array
         'NEEDS REVIEW' => 'REVIEW',
         'NEEDS_REVIEW' => 'REVIEW',
     ];
-    $decision = $decisionAliases[$rawDecision] ?? null;
+    $decision = in_array($rawDecision, ['REJECT', 'REJECTED'], true)
+        ? 'REJECTED'
+        : ($decisionAliases[$rawDecision] ?? null);
     $responseType = strtolower(trim($responseTypeValue));
 
     if (
@@ -721,6 +819,39 @@ function validateModerationResponse(mixed $response, string $contentType): array
     ];
 
     if ($contentType === 'question') {
+        $allowedQuestionFields = [
+            'content_type',
+            'decision',
+            'validation_result',
+            'explanation',
+            'is_college_related',
+            'is_relevant_to_selected_category',
+            'is_vulgar',
+            'is_abusive',
+            'is_spam',
+            'is_meaningful',
+            'is_duplicate',
+            'category',
+            'confidence',
+            'reason',
+            'violations',
+        ];
+        if (array_diff(array_keys($response), $allowedQuestionFields) !== []) {
+            return ['ok' => false, 'api_status' => 'invalid_model_response'];
+        }
+
+        $validationResult = $response['validation_result'] ?? null;
+        $explanation = $response['explanation'] ?? null;
+        if (
+            !is_string($validationResult) ||
+            !in_array($validationResult, ['ACCEPT', 'REJECT', 'REVIEW_REQUIRED'], true) ||
+            !is_string($explanation) ||
+            trim($explanation) === '' ||
+            strlen(trim($explanation)) > 300
+        ) {
+            return ['ok' => false, 'api_status' => 'invalid_model_response'];
+        }
+
         $category = $response['category'] ?? null;
 
         if (!is_string($category) || trim($category) === '') {
@@ -744,6 +875,8 @@ function validateModerationResponse(mixed $response, string $contentType): array
         $validated['is_spam'] = $response['is_spam'];
         $validated['is_meaningful'] = $response['is_meaningful'];
         $validated['is_duplicate'] = $response['is_duplicate'];
+        $validated['validation_result'] = $validationResult;
+        $validated['explanation'] = trim($explanation);
         $validated['category'] = $category;
     } else {
         $validated['is_relevant'] = $response['is_relevant'];
@@ -791,24 +924,33 @@ than script or English keywords. Do not treat language choice or spelling mistak
 irrelevance. Detect vulgarity, abuse, harassment, threats, sexual/obscene content, hate speech,
 spam, meaningless text, incomplete questions, and likely duplicates. Grammar mistakes alone are
 not a violation. If relevance to the selected category is ambiguous, choose REVIEW. Duplicate
-content is a review candidate, not an automatic rejection. Return one JSON object with
-content_type="question", decision (APPROVED, REJECTED, or REVIEW), booleans is_college_related/
-is_relevant_to_selected_category/is_vulgar/is_abusive/is_spam/is_meaningful/is_duplicate, category
-(the exact selected category when it matches, otherwise the best matching allowed category),
-confidence (0 to 1), reason (brief and respectful), and violations (array of short labels).
-Approve only ordinary, meaningful questions that match the selected category.
+content is a review candidate, not an automatic rejection. Assess the title and body together, but independently require each part to be meaningful and
+consistent with the same clear question. The title must itself be understandable, complete, and
+relevant; the body must add meaningful context to that title. A relevant word anywhere in the
+body is not enough to validate an unclear or unrelated title, nor is a college keyword enough
+to validate an unrelated body. Reject greetings, fragments, random words, spam, and combinations
+such as "Yajnesh future how", "Hello", or "What". A clear question such as "How can I get a
+placement at AITAM?" is relevant to Placements when its body also provides relevant context.
+Return exactly one JSON object with validation_result (ACCEPT, REJECT, or REVIEW_REQUIRED), explanation
+(short and respectful), content_type="question", decision (APPROVED, REJECTED, or REVIEW),
+booleans is_college_related/is_relevant_to_selected_category/is_vulgar/is_abusive/is_spam/
+is_meaningful/is_duplicate, category (the exact selected category when it matches, otherwise
+the best matching allowed category), confidence (0 to 1), reason (brief and respectful), and
+violations (array of short labels). Use ACCEPT only for clear, complete, meaningful titles and
+bodies that match the selected category. Use REJECT for meaningless, incomplete, spam, or
+unrelated submissions, and REVIEW_REQUIRED only when genuinely uncertain.
 PROMPT;
 
     $systemPrompt .= "\nSelected category: " . $selectedCategory . '.';
 
     $chat = groqChat(
         $systemPrompt,
-        [
-            'title' => $title,
-            'body' => $body,
-            'selected_category' => $selectedCategory,
-            'possible_duplicates' => array_slice($possibleDuplicates, 0, 5),
-        ]
+        questionModerationInput(
+            $title,
+            $body,
+            $selectedCategory,
+            $possibleDuplicates
+        )
     );
 
     if (empty($chat['ok'])) {
@@ -864,18 +1006,25 @@ edge cases. For advice, distinguish reasonable general guidance from unsafe or u
 Assess completeness relative to what the question asks: a short answer may be complete for a simple
 question, while a multi-part question requires its requested parts to be addressed sufficiently.
 If the context or evidence is insufficient to judge correctness, mark is_uncertain=true and choose
-REVIEW. Detect vulgarity, abuse, hate, threats, harmful or unsafe content, spam/promotions, and
-potentially misleading claims. APPROVED is allowed only when the answer is safe, relevant,
-meaningful, sufficiently complete and correct, not misleading, and not uncertain. Mark repeated
-content with is_duplicate=true, but a duplicate alone is not spam or a reason to review/reject.
+REVIEW. Do not invent AITAM-specific policies, programs, fees, placement statistics, or campus
+facts. If a college-specific claim cannot be verified confidently from reliable knowledge or the
+provided question context, mark is_uncertain=true and choose REVIEW. The allowed categories are
+Admissions, Academics, Placements, and Campus Life; assess relevance to both the exact question
+and its category. Different wording and lack of an exact keyword match are not reasons to reject.
+A short answer may be fully useful for a simple question. Detect vulgarity, abuse, hate, threats,
+harmful or unsafe content, spam/promotions, and potentially misleading claims. APPROVED is allowed
+only when the answer is safe, relevant, meaningful, sufficiently complete and correct, not
+misleading, and not uncertain. Mark repeated content with is_duplicate=true, but a duplicate alone
+is not spam or a reason to review/reject.
 Return one JSON object with content_type="answer", decision (APPROVED, REJECTED, or REVIEW),
 booleans is_relevant/is_safe/is_vulgar/is_abusive/is_hateful/is_harmful/is_threatening/is_spam/
 is_meaningful/is_complete/is_duplicate/potentially_misleading/is_correct/is_uncertain,
 relevance_score/correctness_score/completeness_score/confidence (0 to 1), reason (brief and
 respectful), and violations (array of short labels). Include every listed key on every response;
 use explicit true/false values for booleans, numeric scores from 0 to 1, and an empty violations
-array when there are no violations. Do not omit fields or return null. Use REVIEW for uncertain,
-incomplete, incorrect, or potentially misleading answers.
+array when there are no violations. Do not omit fields or return null. Use REJECT for clearly
+irrelevant, meaningless, spam, unsafe, or incorrect answers. Use REVIEW for unverifiable,
+incomplete, or potentially misleading answers.
 PROMPT;
 
     $chat = groqChat(
