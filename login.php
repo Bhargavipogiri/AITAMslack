@@ -1,261 +1,215 @@
 <?php
 require_once __DIR__ . '/includes/bootstrap.php';
 
+if (isset($_SESSION['admin_id'])) {
+    redirect('admin/dashboard.php');
+}
+
 if (isset($_SESSION['user_id'])) {
-    redirect('profile.php');
+    redirect('index.php');
 }
 
-$pageTitle = 'Log in';
-$pageStyles = ['assets/css/auth.css'];
-$error = '';
-$email = '';
-
-if ($_SERVER['REQUEST_METHOD'] === 'POST') {
-    verify_csrf();
-
-    $email = strtolower(trim((string) ($_POST['email'] ?? '')));
-    $password = (string) ($_POST['password'] ?? '');
-
-    if (!filter_var($email, FILTER_VALIDATE_EMAIL) || $password === '') {
-        $error = 'Enter your email address and password.';
-    } else {
-
-        try {
-            $stmt = db()->prepare(
-                'SELECT user_id, full_name, email, department, role,
-                        password_hash, status, profile_image
-                 FROM users
-                 WHERE email = ?
-                 LIMIT 1'
-            );
-
-            $stmt->execute([$email]);
-            $user = $stmt->fetch();
-
-            if (
-                !$user
-                || !password_verify($password, $user['password_hash'])
-                || $user['status'] !== 'active'
-            ) {
-                $error = 'The email or password is incorrect, or the account is unavailable.';
-            } else {
-                // Upgrade the password hash when necessary.
-                if (
-                    password_needs_rehash(
-                        $user['password_hash'],
-                        PASSWORD_DEFAULT
-                    )
-                ) {
-                    $stmt = db()->prepare(
-                        'UPDATE users SET password_hash = ? WHERE user_id = ?'
-                    );
-
-                    $stmt->execute([
-                        password_hash($password, PASSWORD_DEFAULT),
-                        (int) $user['user_id']
-                    ]);
-                }
-
-                // Regenerate the session after successful authentication.
-                session_regenerate_id(true);
-
-                $_SESSION['user_id'] = (int) $user['user_id'];
-                $_SESSION['full_name'] = $user['full_name'];
-                $_SESSION['email'] = $user['email'];
-                $_SESSION['department'] = $user['department'];
-                $_SESSION['role'] = $user['role'];
-                $_SESSION['profile_image'] = $user['profile_image'] ?? '';
-                $_SESSION['csrf_token'] = bin2hex(random_bytes(32));
-
-                set_flash('success', 'You are now logged in.');
-
-                redirect('index.php');
-            }
-        } catch (PDOException $ex) {
-            error_log('Login: ' . $ex->getMessage());
-            $error = 'Login is unavailable. Check your database setup.';
-        }
-    }
+if (empty($_SESSION['csrf_token'])) {
+    $_SESSION['csrf_token'] = bin2hex(random_bytes(32));
 }
 
-require __DIR__ . '/includes/header.php';
+$error_msg   = $_SESSION['login_error'] ?? '';
+$success_msg = $_SESSION['register_success'] ?? ($_SESSION['flash']['success'] ?? '');
+$old_email   = $_SESSION['login_email'] ?? '';
+
+unset(
+    $_SESSION['login_error'],
+    $_SESSION['register_success'],
+    $_SESSION['flash']['success'],
+    $_SESSION['login_email']
+);
 ?>
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Login — College Connect</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="assets/css/root.css" />
+  <link rel="stylesheet" href="assets/css/auth.css" />
+</head>
+<body>
 
-<section class="auth-shell login-shell">
+  <?php include __DIR__ . '/nav.php'; ?>
 
-    <!-- Welcome panel -->
+  <!-- FULL-BLEED CAMPUS HERO + LOGIN CARD -->
+  <main class="hero-auth-section">
+    <div class="hero-auth-container">
 
-    <div class="auth-aside">
-
-        <span class="eyebrow">WELCOME BACK</span>
-
-        <h1>
-            Your community.<br>
-            Your <span>connection.</span>
+      <!-- Left Column: Welcome Back & 3 Stacked Glass Pills -->
+      <div class="hero-left">
+        <h1 class="hero-script-heading">
+          Welcome <span class="accent-yellow">Back!</span>
         </h1>
+        <div class="hero-yellow-underline"></div>
 
-        <p>
-            Return to the conversations and knowledge that help your
-            college community grow.
+        <p class="hero-description" style="font-size: 1.05rem; margin-bottom: 1.75rem;">
+          Login to continue your learning journey with AITAM students, faculty, and alumni.
         </p>
 
-        <div class="auth-benefits">
-
-            <div>
-                <span aria-hidden="true">&#10003;</span>
-                Keep your profile up to date
+        <div class="glass-pill-stack">
+          <div class="glass-pill-item">
+            <div class="glass-pill-icon">
+              <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                <path d="M22 10v6M2 10l10-5 10 5-10 5z"/><path d="M6 12v5c3 3 9 3 12 0v-5"/>
+              </svg>
             </div>
+            <span>Access your<br />campus network</span>
+          </div>
 
-            <div>
-                <span aria-hidden="true">&#10003;</span>
-                Discover useful campus knowledge
+          <div class="glass-pill-item">
+            <div class="glass-pill-icon">
+              <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                <line x1="18" y1="20" x2="18" y2="10"/><line x1="12" y1="20" x2="12" y2="4"/><line x1="6" y1="20" x2="6" y2="14"/>
+              </svg>
             </div>
+            <span>Track your progress</span>
+          </div>
 
-            <div>
-                <span aria-hidden="true">&#10003;</span>
-                Share your experience
+          <div class="glass-pill-item">
+            <div class="glass-pill-icon gold">
+              <svg width="19" height="19" viewBox="0 0 24 24" fill="currentColor">
+                <polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/>
+              </svg>
             </div>
-
+            <span>Be a part of<br />AITAM Community</span>
+          </div>
         </div>
+      </div>
 
-    </div>
-
-    <!-- Login card -->
-
-    <div class="auth-card login-card">
-
-        <div class="auth-card-heading">
-
-            <span class="eyebrow">MEMBER ACCESS</span>
-
-            <h2>Log in to your account</h2>
-
-            <p>
-                New to AITAM SLACK?
-                <a href="register.php">Create an account</a>
-            </p>
-
-        </div>
-
-        <?php if ($error): ?>
-
-            <div class="form-errors" role="alert">
-                <?= e($error) ?>
+      <!-- Right Column: Floating Login Form Card -->
+      <div class="hero-right">
+        <div class="auth-floating-card login-card">
+          <div class="card-header-flex">
+            <div class="card-avatar-badge">
+              <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2">
+                <rect x="3" y="11" width="18" height="11" rx="2" ry="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/>
+              </svg>
             </div>
+            <div>
+              <h2>Login to College Connect</h2>
+              <p>Enter your credentials to continue</p>
+            </div>
+          </div>
 
-        <?php endif; ?>
+          <!-- Success Flash Banner -->
+          <div class="alert-banner alert-success <?php echo $success_msg !== '' ? 'show' : ''; ?>">
+            <span><?php echo htmlspecialchars((string)$success_msg, ENT_QUOTES, 'UTF-8'); ?></span>
+          </div>
 
-        <form
-            method="post"
-            action="login.php"
-            class="form-stack"
-        >
+          <!-- Error Flash Banner -->
+          <div class="alert-banner alert-danger <?php echo $error_msg !== '' ? 'show' : ''; ?>">
+            <span><?php echo htmlspecialchars((string)$error_msg, ENT_QUOTES, 'UTF-8'); ?></span>
+          </div>
 
-            <?= csrf_field() ?>
+          <form id="loginForm" action="auth/login_process.php" method="POST" novalidate>
+            <input type="hidden" name="csrf_token" value="<?php echo htmlspecialchars((string)$_SESSION['csrf_token'], ENT_QUOTES, 'UTF-8'); ?>" />
 
-            <!-- Email -->
-
-            <div class="form-field">
-
-                <label for="email">Email address</label>
-
+            <!-- Email Address -->
+            <div class="form-group">
+              <label for="email" class="form-label">Email Address <span class="required-star">*</span></label>
+              <div class="input-icon-group">
+                <svg class="input-leading-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                  <rect x="2" y="4" width="20" height="16" rx="2"/><path d="m22 7-8.97 5.7a1.94 1.94 0 0 1-2.06 0L2 7"/>
+                </svg>
                 <input
-                    id="email"
-                    name="email"
-                    type="email"
-                    autocomplete="username"
-                    required
-                    maxlength="190"
-                    value="<?= e($email) ?>"
-                    placeholder="you@example.com"
-                >
-
+                  type="email"
+                  id="email"
+                  name="email"
+                  class="form-control"
+                  placeholder="you@example.com"
+                  autocomplete="email"
+                  value="<?php echo htmlspecialchars((string)$old_email, ENT_QUOTES, 'UTF-8'); ?>"
+                  required
+                />
+              </div>
+              <div class="field-error" id="emailError">Please enter a valid email address.</div>
             </div>
 
-            <!-- Password with Show/Hide toggle -->
-
-            <div class="form-field">
-
-                <label for="password">Password</label>
-
-                <div class="password-wrapper">
-
-                    <input
-                        id="password"
-                        name="password"
-                        type="password"
-                        autocomplete="current-password"
-                        required
-                        placeholder="Enter your password"
-                    >
-
-                    <button
-                        type="button"
-                        class="password-toggle"
-                        id="password-toggle"
-                        aria-label="Show password"
-                        aria-pressed="false"
-                    >
-                        Show
-                    </button>
-
-                </div>
-
+            <!-- Password -->
+            <div class="form-group">
+              <label for="password" class="form-label">Password <span class="required-star">*</span></label>
+              <div class="input-icon-group">
+                <svg class="input-leading-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                  <rect x="3" y="11" width="18" height="11" rx="2" ry="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/>
+                </svg>
+                <input type="password" id="password" name="password" class="form-control has-toggle" placeholder="Enter password" autocomplete="current-password" required />
+                <button type="button" class="password-toggle" data-target="password" aria-label="Show password">
+                  <svg class="icon-eye-off" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                    <path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19m-6.72-1.07a3 3 0 1 1-4.24-4.24"/><line x1="1" y1="1" x2="23" y2="23"/>
+                  </svg>
+                  <svg class="icon-eye" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="display:none;">
+                    <path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/>
+                  </svg>
+                </button>
+              </div>
+              <div class="field-error" id="passwordError">Please enter your password.</div>
             </div>
 
-            <!-- Submit -->
+            <!-- Remember Me & Forgot Password -->
+            <div class="form-options-row">
+              <label class="checkbox-label">
+                <input type="checkbox" name="remember_me" value="1" />
+                <span>Remember me</span>
+              </label>
+              <a href="forgot_password.php" class="forgot-link">Forgot Password?</a>
+            </div>
 
-            <button
-                class="btn btn-primary btn-wide"
-                type="submit"
-            >
-                Log in <span>→</span>
+            <button type="submit" class="btn-submit-primary">
+              Login &rarr;
             </button>
 
-            <p class="form-legal">
-                Only active accounts can log in.
+            <p class="auth-switch-text">
+              Don't have an account? <a href="register.php">Sign up here</a>
             </p>
-
-        </form>
+          </form>
+        </div>
+      </div>
 
     </div>
+  </main>
 
-</section>
+  <?php include __DIR__ . '/footer.php'; ?>
 
 <script>
-document.addEventListener('DOMContentLoaded', function () {
+  // 1. Password Visibility Toggle
+  document.querySelectorAll('.password-toggle').forEach(btn => {
+    btn.addEventListener('click', () => {
+      const target = document.getElementById(btn.dataset.target);
+      const eyeOff = btn.querySelector('.icon-eye-off');
+      const eyeOn  = btn.querySelector('.icon-eye');
 
-    const passwordInput = document.getElementById('password');
-    const toggleButton = document.getElementById('password-toggle');
-
-    if (!passwordInput || !toggleButton) {
-        return;
-    }
-
-    toggleButton.addEventListener('click', function () {
-
-        const shouldShow = passwordInput.type === 'password';
-
-        // Toggle password visibility.
-        passwordInput.type = shouldShow ? 'text' : 'password';
-
-        // Update button label.
-        toggleButton.textContent = shouldShow ? 'Hide' : 'Show';
-
-        // Update accessibility state.
-        toggleButton.setAttribute(
-            'aria-pressed',
-            shouldShow ? 'true' : 'false'
-        );
-
-        toggleButton.setAttribute(
-            'aria-label',
-            shouldShow ? 'Hide password' : 'Show password'
-        );
-
+      const isHidden = target.type === 'password';
+      target.type = isHidden ? 'text' : 'password';
+      eyeOff.style.display = isHidden ? 'none' : 'block';
+      eyeOn.style.display  = isHidden ? 'block' : 'none';
     });
+  });
 
-});
+  // 2. Client-Side Validation
+  document.getElementById('loginForm').addEventListener('submit', (e) => {
+    let isValid = true;
+    const email = document.getElementById('email').value.trim();
+    const password = document.getElementById('password').value;
+
+    const emailValid = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email);
+    document.getElementById('emailError').classList.toggle('visible', !emailValid);
+    if (!emailValid) isValid = false;
+
+    const passValid = password.length > 0;
+    document.getElementById('passwordError').classList.toggle('visible', !passValid);
+    if (!passValid) isValid = false;
+
+    if (!isValid) e.preventDefault();
+  });
 </script>
-
-<?php require __DIR__ . '/includes/footer.php'; ?>
+</body>
+</html>

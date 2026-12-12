@@ -1,8 +1,5 @@
-
 <?php
-session_start();
-
-require_once __DIR__ . '/../config/db.php';
+require_once __DIR__ . '/../includes/bootstrap.php';
 
 if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
     header('Location: ../login.php');
@@ -35,6 +32,7 @@ if (!is_string($emailInput) || !is_string($password)) {
 }
 
 $email = strtolower(trim($emailInput));
+$_SESSION['login_email'] = $email;
 
 if (!filter_var($email, FILTER_VALIDATE_EMAIL) || $password === '') {
     $_SESSION['login_error'] = 'Please enter both a valid email address and password.';
@@ -43,27 +41,42 @@ if (!filter_var($email, FILTER_VALIDATE_EMAIL) || $password === '') {
 }
 
 try {
+    $db = function_exists('db') ? db() : null;
+    if (!$db instanceof PDO) {
+        require_once __DIR__ . '/../config/db.php';
+        $db = $pdo ?? null;
+    }
 
-    // Administrator login
-    $adminStmt = $pdo->prepare(
-        'SELECT id, name, email, password, status, profile_image
-         FROM admin_users
-         WHERE email = :email
-         LIMIT 1'
-    );
+    if (!$db instanceof PDO) {
+        throw new RuntimeException('Database connection not initialized.');
+    }
 
-    $adminStmt->execute([':email' => $email]);
-    $admin = $adminStmt->fetch(PDO::FETCH_ASSOC);
+    // 1. Administrator login (safe if admin_users table doesn't exist)
+    $admin = false;
+    try {
+        $adminStmt = $db->prepare(
+            'SELECT *
+             FROM admin_users
+             WHERE email = :email
+             LIMIT 1'
+        );
+        $adminStmt->execute([':email' => $email]);
+        $admin = $adminStmt->fetch(PDO::FETCH_ASSOC);
+    } catch (PDOException $adminEx) {
+        if ($adminEx->getCode() !== '42S02') {
+            throw $adminEx;
+        }
+    }
 
     if ($admin) {
-
-        if (!password_verify($password, $admin['password'])) {
+        $adminHash = (string)($admin['password'] ?? $admin['password_hash'] ?? '');
+        if ($adminHash === '' || !password_verify($password, $adminHash)) {
             $_SESSION['login_error'] = 'Invalid email or password.';
             header('Location: ../login.php');
             exit;
         }
 
-        if ($admin['status'] !== 'active') {
+        if (($admin['status'] ?? 'active') !== 'active') {
             $_SESSION['login_error'] = 'Your administrator account is blocked.';
             header('Location: ../login.php');
             exit;
@@ -77,22 +90,23 @@ try {
             $_SESSION['email'],
             $_SESSION['department'],
             $_SESSION['role'],
-            $_SESSION['profile_image']
+            $_SESSION['profile_image'],
+            $_SESSION['login_email']
         );
 
-        $_SESSION['admin_id'] = (int)$admin['id'];
-        $_SESSION['admin_name'] = $admin['name'];
-        $_SESSION['admin_email'] = $admin['email'];
-        $_SESSION['admin_status'] = $admin['status'];
-        $_SESSION['admin_profile_image'] = $admin['profile_image'] ?? '';
+        $_SESSION['admin_id'] = (int)($admin['id'] ?? $admin['admin_id'] ?? 0);
+        $_SESSION['admin_name'] = (string)($admin['name'] ?? $admin['full_name'] ?? 'Admin');
+        $_SESSION['admin_email'] = (string)($admin['email'] ?? $email);
+        $_SESSION['admin_status'] = (string)($admin['status'] ?? 'active');
+        $_SESSION['admin_profile_image'] = (string)($admin['profile_image'] ?? '');
 
         header('Location: ../admin/dashboard.php');
         exit;
     }
 
-    // Normal user login
-    $stmt = $pdo->prepare(
-        'SELECT user_id, full_name, email, department, role, password_hash, status
+    // 2. Normal user login (SELECT * avoids missing-column SQL errors)
+    $stmt = $db->prepare(
+        'SELECT *
          FROM users
          WHERE email = :email
          LIMIT 1'
@@ -101,25 +115,22 @@ try {
     $stmt->execute([':email' => $email]);
     $user = $stmt->fetch(PDO::FETCH_ASSOC);
 
-    if (!$user || !password_verify($password, $user['password_hash'])) {
+    $userHash = is_array($user)
+        ? (string)($user['password_hash'] ?? $user['password'] ?? '')
+        : '';
+
+    if (!$user || $userHash === '' || !password_verify($password, $userHash)) {
         $_SESSION['login_error'] = 'Invalid email or password.';
         header('Location: ../login.php');
         exit;
     }
 
-    if ($user['status'] !== 'active') {
+    if (($user['status'] ?? 'active') !== 'active') {
         $_SESSION['login_error'] = 'Your account has been suspended. Contact the administrator.';
         header('Location: ../login.php');
         exit;
     }
 
-    if ($user['role'] === 'admin') {
-        $_SESSION['login_error'] = 'This administrator account is not configured for the administration panel.';
-        header('Location: ../login.php');
-        exit;
-    }
-
-    // Regenerate session ID after successful authentication
     session_regenerate_id(true);
 
     unset(
@@ -127,27 +138,36 @@ try {
         $_SESSION['admin_name'],
         $_SESSION['admin_email'],
         $_SESSION['admin_status'],
-        $_SESSION['admin_profile_image']
+        $_SESSION['admin_profile_image'],
+        $_SESSION['login_email']
     );
 
-    // Store normal user session details
-    $_SESSION['user_id'] = (int)$user['user_id'];
-    $_SESSION['full_name'] = $user['full_name'];
-    $_SESSION['email'] = $user['email'];
-    $_SESSION['department'] = $user['department'];
-    $_SESSION['role'] = $user['role'];
-    $_SESSION['profile_image'] = $user['profile_image'] ?? '';
+    $userId = (int)($user['user_id'] ?? $user['id'] ?? 0);
+
+    if (($user['role'] ?? '') === 'admin') {
+        $_SESSION['admin_id'] = $userId;
+        $_SESSION['admin_name'] = (string)($user['full_name'] ?? 'Admin');
+        $_SESSION['admin_email'] = (string)($user['email'] ?? $email);
+        $_SESSION['admin_status'] = (string)($user['status'] ?? 'active');
+        $_SESSION['admin_profile_image'] = (string)($user['profile_image'] ?? '');
+
+        header('Location: ../admin/dashboard.php');
+        exit;
+    }
+
+    $_SESSION['user_id'] = $userId;
+    $_SESSION['full_name'] = (string)($user['full_name'] ?? '');
+    $_SESSION['email'] = (string)($user['email'] ?? $email);
+    $_SESSION['department'] = (string)($user['department'] ?? '');
+    $_SESSION['role'] = (string)($user['role'] ?? 'student');
+    $_SESSION['profile_image'] = (string)($user['profile_image'] ?? '');
 
     header('Location: ../index.php');
     exit;
 
-} catch (PDOException $e) {
-
-    // Log the actual database error for debugging
+} catch (Throwable $e) {
     error_log('Login Error: ' . $e->getMessage());
-
     $_SESSION['login_error'] = 'Unable to sign in right now. Please try again later.';
-
     header('Location: ../login.php');
     exit;
 }
