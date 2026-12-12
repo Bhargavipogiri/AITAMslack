@@ -571,6 +571,13 @@ try {
             a.answer_text,
             a.created_at,
             a.publication_status,
+            (
+                SELECT COUNT(*)
+                FROM answer_replies ar
+                WHERE ar.answer_id = a.id
+                  AND ar.publication_status = 'APPROVED'
+                  AND ar.deleted_at IS NULL
+            ) AS reply_count,
             u.full_name AS author_name,
             u.department AS author_department
          FROM answers a
@@ -606,6 +613,7 @@ $rangeEnd = min($filteredQuestionCount, $pageNumber * $perPage);
     <title>Answers | AITAM Slack</title>
 
     <link rel="stylesheet" href="./assets/css/root.css">
+    <link rel="stylesheet" href="./assets/css/answer-replies.css">
 
     <style>
 
@@ -1415,7 +1423,10 @@ body[data-theme="dark"] .page-btn.active {
 
                         <?php foreach ($answers as $answer): ?>
 
-                            <div class="answer-item">
+                            <div
+                                class="answer-item"
+                                data-answer-id="<?= e($answer['id']) ?>"
+                            >
 
                                 <p class="answer-search-text">
                                     <?= nl2br(e((string)$answer['answer_text'])) ?>
@@ -1449,6 +1460,88 @@ body[data-theme="dark"] .page-btn.active {
 
                                     <?= e($answerDate ? date('d M Y, h:i A', $answerDate) : 'Unknown') ?>
 
+                                </div>
+
+                                <div class="answer-actions">
+                                    <button
+                                        type="button"
+                                        class="reply-toggle"
+                                        data-action="toggle-replies"
+                                        aria-expanded="false"
+                                        aria-controls="reply-thread-<?= e($answer['id']) ?>"
+                                    >
+                                        Reply
+                                        <span
+                                            class="reply-count"
+                                            data-reply-count
+                                        ><?= e($answer['reply_count']) ?></span>
+                                    </button>
+                                </div>
+
+                                <div
+                                    id="reply-thread-<?= e($answer['id']) ?>"
+                                    class="reply-thread"
+                                    data-reply-thread
+                                    hidden
+                                >
+                                    <div
+                                        class="reply-loading"
+                                        data-reply-loading
+                                        hidden
+                                    >
+                                        Loading replies...
+                                    </div>
+
+                                    <div
+                                        class="reply-list"
+                                        data-reply-list
+                                    ></div>
+
+                                    <div
+                                        class="reply-feedback"
+                                        data-reply-feedback
+                                        role="status"
+                                        aria-live="polite"
+                                    ></div>
+
+                                    <?php if ($canAnswer): ?>
+                                        <form
+                                            method="POST"
+                                            action="answer-replies.php"
+                                            class="reply-form"
+                                            data-reply-form
+                                        >
+                                            <?= csrf_field() ?>
+                                            <input
+                                                type="hidden"
+                                                name="action"
+                                                value="create"
+                                            >
+                                            <input
+                                                type="hidden"
+                                                name="answer_id"
+                                                value="<?= e($answer['id']) ?>"
+                                            >
+                                            <label for="reply-content-<?= e($answer['id']) ?>">
+                                                Add a reply
+                                            </label>
+                                            <textarea
+                                                id="reply-content-<?= e($answer['id']) ?>"
+                                                name="content"
+                                                maxlength="2000"
+                                                rows="3"
+                                                placeholder="Write a helpful reply..."
+                                                required
+                                            ></textarea>
+                                            <button type="submit">
+                                                Submit Reply
+                                            </button>
+                                        </form>
+                                    <?php else: ?>
+                                        <p class="reply-sign-in">
+                                            <a href="login.php">Sign in</a> to reply.
+                                        </p>
+                                    <?php endif; ?>
                                 </div>
 
                             </div>
@@ -1648,6 +1741,8 @@ body[data-theme="dark"] .page-btn.active {
     });
     syncClearButtonVisibility();
 </script>
+
+<script src="./assets/js/answer-replies.js" defer></script>
 
 </body>
 </html>

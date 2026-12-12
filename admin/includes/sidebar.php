@@ -40,6 +40,16 @@ $mainMenu = [
         'icon' => 'bi-flag',
         'link' => '/AITAMslack/admin/reports.php'
     ],
+    [
+        'title' => 'Reply Moderation',
+        'icon' => 'bi-chat-square-dots',
+        'link' => '/AITAMslack/admin/replies.php'
+    ],
+    [
+        'title' => 'Moderation History',
+        'icon' => 'bi-shield-check',
+        'link' => '/AITAMslack/admin/moderation-history.php'
+    ],
 
     [
         'title' => 'Reported Questions',
