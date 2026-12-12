@@ -23,6 +23,14 @@ try {
     // Preserve independent metrics when one table or query is unavailable.
 }
 
+try {
+    $counts['answers'] = (int)$pdo->query(
+        "SELECT COUNT(*) FROM answers WHERE publication_status = 'APPROVED'"
+    )->fetchColumn();
+} catch (PDOException $exception) {
+    // Keep the approved-answer metric unavailable if answer data cannot be queried.
+}
+
 $recentUsers = [];
 $recentQuestions = [];
 $recentAnnouncements = [];
@@ -151,8 +159,8 @@ function e($value)
                         <i class="bi bi-chat-left-text-fill"></i>
                     </div>
                     <div class="card-details">
-                        <p>Total Answers</p>
-                        <h3>Unavailable</h3>
+                        <p>Approved Answers</p>
+                        <h3><?= $counts['answers'] === null ? 'Unavailable' : (int)$counts['answers'] ?></h3>
                     </div>
                 </a>
 

@@ -89,7 +89,12 @@ function update_user_restriction(PDO $pdo, int $userId, bool $restrict): array
     ];
 }
 
-function restrict_user_from_record(PDO $pdo, string $recordType, int $recordId): array
+function update_user_restriction_from_record(
+    PDO $pdo,
+    string $recordType,
+    int $recordId,
+    bool $restrict
+): array
 {
     $ownerQueries = [
         'question' => 'SELECT user_id FROM questions WHERE id = :record_id LIMIT 1',
@@ -117,5 +122,5 @@ function restrict_user_from_record(PDO $pdo, string $recordType, int $recordId):
         return [false, 'The selected content or its author is unavailable.'];
     }
 
-    return update_user_restriction($pdo, (int)$userId, true);
+    return update_user_restriction($pdo, (int)$userId, $restrict);
 }
