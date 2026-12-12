@@ -1584,7 +1584,6 @@ body[data-theme="dark"] .page-btn.active {
             ];
         }
         ?>
-
         <nav class="pagination-nav" aria-label="Questions and answers pagination">
             <a
                 class="page-btn nav-arrow <?= $pageNumber <= 1 ? 'disabled' : '' ?>"

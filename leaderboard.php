@@ -652,7 +652,6 @@ function getRank(int $rank): string
         resultCount.textContent = `Showing ${visible} ${visible === 1 ? 'member' : 'members'}`;
         clearBtn.hidden = query === '' && dept === '';
     }
-
     searchInput.addEventListener('input', filterLeaderboard);
     deptSelect.addEventListener('change', filterLeaderboard);
     clearBtn.addEventListener('click', () => {
