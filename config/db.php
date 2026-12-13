@@ -1,12 +1,13 @@
 <?php
 
-$host = '127.0.0.1';
-$dbname = 'aitamslack';
-$username = 'root';
-$password = '';
+$host = 'sql113.infinityfree.com';
+$port = 3306;
+$dbname = 'if0_43688347_aitamslack';
+$username = 'if0_43668347';
+$password = 'yajmen1729';
 $charset = 'utf8mb4';
 
-$dsn = "mysql:host={$host};dbname={$dbname};charset={$charset}";
+$dsn = "mysql:host={$host};port={$port};dbname={$dbname};charset={$charset}";
 
 $options = [
     PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION,
