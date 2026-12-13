@@ -2,6 +2,7 @@
 declare(strict_types=1);
 
 require_once __DIR__ . '/includes/bootstrap.php';
+require_once __DIR__ . '/includes/ai_validation.php';
 
 header('Content-Type: application/json; charset=utf-8');
 
@@ -10,7 +11,9 @@ function replyJsonResponse(array $payload, int $status = 200): void
     http_response_code($status);
     echo json_encode(
         $payload,
-        JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES
+        JSON_UNESCAPED_UNICODE |
+            JSON_UNESCAPED_SLASHES |
+            JSON_INVALID_UTF8_SUBSTITUTE
     );
     exit;
 }
@@ -109,7 +112,13 @@ function replyCount(PDO $pdo, int $answerId): int
 function replyAnswerExists(PDO $pdo, int $answerId): ?array
 {
     $statement = $pdo->prepare(
-        'SELECT a.id, a.question_id
+        'SELECT
+            a.id,
+            a.question_id,
+            a.answer_text,
+            q.question_title,
+            q.question_description,
+            q.category
          FROM answers a
          INNER JOIN questions q ON q.id = a.question_id
          WHERE a.id = :id
@@ -121,6 +130,72 @@ function replyAnswerExists(PDO $pdo, int $answerId): ?array
     $answer = $statement->fetch(PDO::FETCH_ASSOC);
 
     return $answer ?: null;
+}
+
+function replySubmissionByToken(PDO $pdo, string $submissionToken): ?array
+{
+    $statement = $pdo->prepare(
+        'SELECT
+            id,
+            answer_id,
+            user_id,
+            parent_id,
+            content,
+            publication_status,
+            deleted_at
+         FROM answer_replies
+         WHERE submission_token = :submission_token
+         LIMIT 1'
+    );
+    $statement->execute([':submission_token' => $submissionToken]);
+    $reply = $statement->fetch(PDO::FETCH_ASSOC);
+
+    return $reply ?: null;
+}
+
+function replySubmissionMatches(
+    array $reply,
+    int $answerId,
+    int $userId,
+    ?int $parentId,
+    string $content
+): bool {
+    $storedParentId = $reply['parent_id'] === null
+        ? null
+        : (int)$reply['parent_id'];
+
+    return (int)$reply['answer_id'] === $answerId
+        && (int)$reply['user_id'] === $userId
+        && $storedParentId === $parentId
+        && (string)$reply['content'] === $content
+        && $reply['publication_status'] === 'APPROVED'
+        && $reply['deleted_at'] === null;
+}
+
+function replySubmittedPayload(
+    PDO $pdo,
+    int $replyId,
+    int $answerId,
+    int $currentUserId,
+    ?string $nextSubmissionToken = null
+): array {
+    $savedReply = replyForResponse($pdo, $replyId, $currentUserId);
+    if ($savedReply === null) {
+        throw new RuntimeException('Saved reply could not be loaded.');
+    }
+
+    $payload = [
+        'ok' => true,
+        'reply' => $savedReply,
+        'reply_count' => replyCount($pdo, $answerId),
+        'status' => $savedReply['publication_status'],
+        'message' => 'Your reply was submitted successfully.',
+    ];
+    if ($nextSubmissionToken !== null) {
+        $payload['next_submission_token'] = $nextSubmissionToken;
+    }
+
+    return $payload;
 }
 
 $method = $_SERVER['REQUEST_METHOD'] ?? 'GET';
@@ -281,7 +356,7 @@ if (
 try {
     if ($action === 'delete') {
         $statement = db()->prepare(
-            'SELECT id, answer_id, user_id, deleted_at
+            'SELECT id, answer_id, user_id, parent_id, deleted_at
              FROM answer_replies
              WHERE id = :id
              FOR UPDATE'
@@ -346,6 +421,7 @@ try {
 
     $parentIdInput = $_POST['parent_id'] ?? null;
     $parentId = null;
+    $parentReplyText = '';
 
     if ($parentIdInput !== null && $parentIdInput !== '') {
         $parentId = filter_var(
@@ -356,6 +432,52 @@ try {
 
         if ($parentId === false) {
             replyJsonResponse(['ok' => false, 'error' => 'Invalid parent reply.'], 400);
+        }
+        $parentId = (int)$parentId;
+    }
+
+    $submissionToken = null;
+    if ($action === 'create') {
+        $submissionTokenInput = $_POST['submission_token'] ?? null;
+        if (
+            !is_string($submissionTokenInput)
+            || preg_match('/^[a-f0-9]{64}$/i', $submissionTokenInput) !== 1
+        ) {
+            error_log(
+                'Reply submission rejected: invalid submission token; form=' .
+                ($parentId === null ? 'top_level' : 'nested')
+            );
+            replyJsonResponse([
+                'ok' => false,
+                'error' => 'This reply form has expired. Refresh and try again.',
+            ], 400);
+        }
+
+        $submissionToken = strtolower($submissionTokenInput);
+        $existingSubmission = replySubmissionByToken(db(), $submissionToken);
+        if ($existingSubmission !== null) {
+            if (
+                replySubmissionMatches(
+                    $existingSubmission,
+                    (int)$answerId,
+                    (int)$currentUserId,
+                    $parentId,
+                    $content
+                )
+            ) {
+                replyJsonResponse(replySubmittedPayload(
+                    db(),
+                    (int)$existingSubmission['id'],
+                    (int)$answerId,
+                    (int)$currentUserId,
+                    bin2hex(random_bytes(32))
+                ));
+            }
+
+            replyJsonResponse([
+                'ok' => false,
+                'error' => 'This submission has already been used. Please try again.',
+            ], 409);
         }
     }
 
@@ -386,6 +508,19 @@ try {
         if ((int)$existingReply['answer_id'] !== (int)$answerId) {
             replyJsonResponse(['ok' => false, 'error' => 'Invalid reply details.'], 400);
         }
+        if ($existingReply['parent_id'] !== null) {
+            $parentContentStatement = db()->prepare(
+                'SELECT content
+                 FROM answer_replies
+                 WHERE id = :id AND answer_id = :answer_id
+                 LIMIT 1'
+            );
+            $parentContentStatement->execute([
+                ':id' => (int)$existingReply['parent_id'],
+                ':answer_id' => (int)$answerId,
+            ]);
+            $parentReplyText = (string)$parentContentStatement->fetchColumn();
+        }
     } elseif ($parentId !== null) {
         $parentStatement = db()->prepare(
             'SELECT id, answer_id, deleted_at, publication_status
@@ -407,6 +542,60 @@ try {
                 'error' => 'The parent reply is unavailable.',
             ], 422);
         }
+        $parentContentStatement = db()->prepare(
+            'SELECT content
+             FROM answer_replies
+             WHERE id = :id AND answer_id = :answer_id
+             LIMIT 1'
+        );
+        $parentContentStatement->execute([
+            ':id' => (int)$parentId,
+            ':answer_id' => (int)$answerId,
+        ]);
+        $parentReplyText = (string)$parentContentStatement->fetchColumn();
+    }
+
+    $contextQuery = 'SELECT LEFT(content, 2000)
+                     FROM answer_replies
+                     WHERE answer_id = :answer_id
+                       AND publication_status = \'APPROVED\'
+                       AND deleted_at IS NULL';
+    $contextParameters = [':answer_id' => (int)$answerId];
+    if ($action === 'edit') {
+        $contextQuery .= ' AND id <> :reply_id';
+        $contextParameters[':reply_id'] = (int)$replyId;
+    }
+    $contextQuery .= ' ORDER BY created_at DESC, id DESC LIMIT 8';
+
+    $contextStatement = db()->prepare($contextQuery);
+    $contextStatement->execute($contextParameters);
+    $conversationContext = array_reverse(
+        $contextStatement->fetchAll(PDO::FETCH_COLUMN)
+    );
+
+    $replyValidation = validateCollegeReply(
+        (int)$currentUserId,
+        (string)$answer['category'],
+        (string)$answer['question_title'],
+        (string)$answer['question_description'],
+        (string)$answer['answer_text'],
+        $content,
+        $parentReplyText,
+        $conversationContext
+    );
+
+    if (($replyValidation['result'] ?? '') === 'UNAVAILABLE') {
+        replyJsonResponse([
+            'ok' => false,
+            'error' => 'Reply validation is temporarily unavailable. Please try again shortly.',
+        ], 503);
+    }
+
+    if (($replyValidation['result'] ?? '') !== 'ACCEPT') {
+        replyJsonResponse([
+            'ok' => false,
+            'error' => 'Your reply is not relevant to this discussion. Please enter a relevant reply.',
+        ], 422);
     }
 
     $publicationStatus = 'APPROVED';
@@ -442,18 +631,75 @@ try {
 
         $insertStatement = db()->prepare(
             'INSERT INTO answer_replies
-                (answer_id, user_id, parent_id, content, publication_status)
+                (
+                    answer_id,
+                    user_id,
+                    parent_id,
+                    content,
+                    publication_status,
+                    submission_token
+                )
              VALUES
-                (:answer_id, :user_id, :parent_id, :content, :publication_status)'
+                (
+                    :answer_id,
+                    :user_id,
+                    :parent_id,
+                    :content,
+                    :publication_status,
+                    :submission_token
+                )'
         );
-        $insertStatement->execute([
-            ':answer_id' => (int)$answerId,
-            ':user_id' => (int)$currentUserId,
-            ':parent_id' => $parentId,
-            ':content' => $content,
-            ':publication_status' => $publicationStatus,
-        ]);
+        try {
+            $insertStatement->execute([
+                ':answer_id' => (int)$answerId,
+                ':user_id' => (int)$currentUserId,
+                ':parent_id' => $parentId,
+                ':content' => $content,
+                ':publication_status' => $publicationStatus,
+                ':submission_token' => $submissionToken,
+            ]);
+        } catch (PDOException $ex) {
+            $isDuplicateKey = (string)$ex->getCode() === '23000'
+                && (int)($ex->errorInfo[1] ?? 0) === 1062;
+            if (!$isDuplicateKey) {
+                throw $ex;
+            }
+
+            if (db()->inTransaction()) {
+                db()->rollBack();
+            }
+            $existingSubmission = replySubmissionByToken(
+                db(),
+                (string)$submissionToken
+            );
+            if (
+                $existingSubmission !== null
+                && replySubmissionMatches(
+                    $existingSubmission,
+                    (int)$answerId,
+                    (int)$currentUserId,
+                    $parentId,
+                    $content
+                )
+            ) {
+                replyJsonResponse(replySubmittedPayload(
+                    db(),
+                    (int)$existingSubmission['id'],
+                    (int)$answerId,
+                    (int)$currentUserId,
+                    bin2hex(random_bytes(32))
+                ));
+            }
+
+            replyJsonResponse([
+                'ok' => false,
+                'error' => 'This reply was already submitted.',
+            ], 409);
+        }
         $savedReplyId = (int)db()->lastInsertId();
+        if ($savedReplyId < 1) {
+            throw new RuntimeException('Reply insert did not return an ID.');
+        }
 
     } else {
         $updateStatement = db()->prepare(
@@ -471,29 +717,31 @@ try {
 
     }
 
-    db()->commit();
-
-    $savedReply = replyForResponse(
+    $nextSubmissionToken = $action === 'create'
+        ? bin2hex(random_bytes(32))
+        : null;
+    $savedPayload = replySubmittedPayload(
         db(),
         $savedReplyId,
-        $currentUserId
+        (int)$answerId,
+        (int)$currentUserId,
+        $nextSubmissionToken
     );
+    db()->commit();
 
-    replyJsonResponse([
-        'ok' => true,
-        'reply' => $savedReply,
-        'reply_count' => replyCount(db(), (int)$answerId),
-        'status' => $publicationStatus,
-        'message' => 'Reply published.',
-    ]);
+    replyJsonResponse($savedPayload);
 } catch (Throwable $ex) {
-    if (db()->inTransaction()) {
-        db()->rollBack();
+    try {
+        if (db()->inTransaction()) {
+            db()->rollBack();
+        }
+    } catch (Throwable $rollbackException) {
+        error_log('Reply transaction rollback failed: ' . $rollbackException->getMessage());
     }
 
     error_log('Reply mutation failed: ' . $ex->getMessage());
     replyJsonResponse([
         'ok' => false,
-        'error' => 'Unable to save the reply.',
+        'error' => 'Your reply could not be saved. Please try again.',
     ], 500);
 }

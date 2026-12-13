@@ -1,0 +1,356 @@
+# KNOWLEDGE BASE 4 — CAMPUS LIFE
+
+## 1. PURPOSE
+
+This knowledge base contains information related to campus life at Aditya Institute of Technology and Management (AITAM), Tekkali.
+
+It covers:
+- Student clubs and associations
+- College events and celebrations
+- Technical and cultural activities
+- Sports and games
+- Hostel facilities
+- Campus infrastructure and facilities
+- Student activities and participation
+- Campus services and student support
+The AI system must use this knowledge base to validate whether questions and answers are related to AITAM campus life and whether the submitted information is supported by reliable information.
+
+## 2. CAMPUS LIFE — GENERAL OVERVIEW
+Campus life at AITAM includes academic activities, extracurricular activities, technical events, cultural programs, sports, student clubs and other student-related activities.
+
+Students may participate in activities that help develop:
+- Communication skills
+- Leadership qualities
+- Teamwork
+- Creativity
+- Technical knowledge
+- Time management
+- Problem-solving abilities
+- Personal development
+
+Questions about student experiences, campus activities, facilities and extracurricular opportunities belong to the Campus Life category.
+
+## 3. STUDENT CLUBS AND ASSOCIATIONS
+
+Student clubs and associations provide opportunities for students to develop their interests and skills outside regular classroom activities.
+
+Possible areas of student club activities include:
+
+### Technical Clubs
+- Programming and coding activities
+- Web development
+- Artificial Intelligence and Machine Learning
+- Robotics and innovation
+- Technical workshops
+- Hackathons and coding competitions
+- Project development activities
+
+### Cultural Clubs
+- Dance
+- Music
+- Singing
+- Drama and theatre
+- Photography
+- Art and creative activities
+- Cultural performances
+
+### Other Student Activities
+- Leadership activities
+- Volunteering
+- Social service
+- Communication and personality development
+- Student coordination activities
+
+IMPORTANT:
+Do not assume that every example listed above is an officially established AITAM club. Confirm the club's name, current status, membership process and activities using official college information before treating those details as verified.
+
+## 4. COLLEGE EVENTS AND CELEBRATIONS
+
+College events provide opportunities for students to demonstrate their technical, cultural, creative and organizational skills.
+
+Campus-related event categories include:
+
+### Technical Events
+- Technical fests
+- Coding competitions
+- Project exhibitions
+- Paper presentations
+- Technical quizzes
+- Workshops
+- Seminars
+- Hackathons
+
+### Cultural Events
+- Cultural festivals
+- Dance competitions
+- Singing competitions
+- Traditional celebrations
+- Stage performances
+- Talent shows
+
+### Other Events
+- Freshers' celebrations
+- Farewell programs
+- Annual celebrations
+- Awareness programs
+- Guest lectures
+- Student competitions
+
+IMPORTANT:
+The AI must not invent event names, dates, schedules, chief guests, organizers or participation details. These must be verified through official AITAM announcements or other reliable college sources.
+
+## 5. SPORTS AND GAMES
+
+Sports and games are part of extracurricular student activities.
+
+Sports-related questions may include:
+- Sports facilities available at AITAM
+- Indoor and outdoor games
+- Sports competitions
+- Inter-college tournaments
+- Student participation in sports
+- Sports teams and achievements
+- Physical fitness activities
+- Sports equipment and grounds
+
+Examples of sports categories include cricket, volleyball, basketball, badminton, football, athletics and indoor games.
+
+IMPORTANT:
+The examples above are general sports categories, not confirmation that every facility or sport is currently available at AITAM. Verify specific sports facilities, equipment, teams, achievements and schedules before accepting an answer as factually supported.
+
+## 6. HOSTEL FACILITIES
+
+Hostel-related questions are included under Campus Life.
+
+Relevant topics include:
+- Boys' hostel facilities
+- Girls' hostel facilities
+- Hostel accommodation
+- Hostel admission procedures
+- Hostel rules and regulations
+- Hostel fees
+- Food and mess facilities
+- Drinking water
+- Electricity
+- Wi-Fi availability
+- Security arrangements
+- Hostel timings
+- Leave permissions
+- Hostel wardens
+- Hostel maintenance
+- Student accommodation support
+
+IMPORTANT:
+Do not assume hostel fees, room availability, food timings, rules, facilities or admission procedures. These details may change and must be checked against the latest official hostel information.
+
+## 7. CAMPUS INFRASTRUCTURE AND FACILITIES
+
+Questions about the physical infrastructure and common facilities of AITAM belong to Campus Life.
+
+Relevant facility categories include:
+
+### Learning and Academic Facilities
+- Classrooms
+- Laboratories
+- Library
+- Seminar halls
+- Computer facilities
+- Internet access
+
+### Common Campus Facilities
+- Canteen
+- Drinking water
+- Restrooms
+- Parking
+- Transportation
+- Sports grounds
+- Common student areas
+
+### Student Support Facilities
+- Medical or first-aid support
+- Counselling support
+- Student activity spaces
+- Administrative support
+- Campus security
+
+IMPORTANT:
+These are categories of facilities that students may ask about. Their presence, availability, timings, location and current operating status must be verified through official AITAM sources.
+
+## 8. STUDENT ACTIVITIES AND PARTICIPATION
+
+Student activities include opportunities to participate in extracurricular, technical, cultural, social and leadership-related programs.
+
+Relevant questions include:
+- How can students participate in college events?
+- How can students join a student club?
+- Are students allowed to organize events?
+- How can students participate in competitions?
+- Are workshops conducted for students?
+- How can students volunteer for college programs?
+- Are students encouraged to participate in technical activities?
+- How can students showcase their talents?
+
+The AI may classify these questions as Campus Life because they concern student participation and campus activities.
+
+However, specific participation procedures, permissions, eligibility conditions and registration links must be verified before accepting answers as factual.
+
+## 9. CAMPUS SERVICES
+
+Campus services are facilities and support services that help students during their time at AITAM.
+
+Relevant topics include:
+- College transportation
+- Canteen services
+- Library services
+- Hostel services
+- Internet and Wi-Fi
+- Medical support
+- Security services
+- Student administration
+- Campus maintenance
+- Student grievance support
+
+The AI must distinguish between a general question about a service and a specific factual claim about its availability.
+
+For example:
+- "Does AITAM provide transportation facilities?" — Campus Life question.
+- "The college bus starts at 8:00 AM from a particular location." — Requires official verification.
+- "Where is the college canteen?" — Campus Life question.
+- "The canteen is open until 7:00 PM." — Requires official verification.
+
+## 10. EXAMPLES OF VALID CAMPUS LIFE QUESTIONS
+
+The following questions are related to AITAM Campus Life:
+
+1. What extracurricular activities are available at AITAM?
+2. How can students participate in college events?
+3. Does AITAM conduct technical festivals?
+4. What cultural activities are organized in the college?
+5. How can students join technical clubs?
+6. What sports activities are available at AITAM?
+7. Are hostel facilities available for students?
+8. What are the hostel rules and regulations?
+9. Does AITAM provide transportation facilities?
+10. What facilities are available in the college library?
+11. Is there a canteen on the college campus?
+12. How can students participate in coding competitions?
+13. Does the college organize workshops and seminars?
+14. What student support services are available?
+15. How can students participate in social service activities?
+16. Are students allowed to organize technical events?
+17. What are the available campus facilities?
+18. How can students get information about upcoming college events?
+
+These questions must be classified under the Campus Life category.
+
+## 11. EXAMPLES OF IRRELEVANT QUESTIONS
+
+The following questions do not belong to AITAM Campus Life:
+
+1. What is the capital of India?
+2. Explain machine learning algorithms.
+3. What is the difference between Java and Python?
+4. How can I open a bank account?
+5. What is the current price of Bitcoin?
+6. Explain the history of the Indian Constitution.
+7. What is the weather forecast for tomorrow?
+8. How can I apply for a passport?
+
+These questions are unrelated to AITAM Campus Life and should be rejected from this category.
+
+IMPORTANT:
+A question about a technical subject is not automatically irrelevant. If it concerns an AITAM technical club, workshop, competition or student activity, it may belong to Campus Life.
+
+## 12. ANSWER VALIDATION RULES
+
+The AI must evaluate submitted answers using the following conditions:
+
+### A. Relevant and Supported
+If the answer is related to AITAM Campus Life and supported by reliable information:
+
+Status: RELEVANT_AND_SUPPORTED
+
+Action: ACCEPT the answer for submission/publication according to the normal application workflow.
+
+### B. Relevant but Unverified
+If the answer is related to AITAM Campus Life but contains details that cannot be confirmed:
+
+Status: RELEVANT_BUT_UNVERIFIED
+
+Action: Do not mark it as irrelevant. Flag the unsupported details for verification.
+
+Examples:
+- A specific hostel fee without an official source.
+- An unconfirmed event date.
+- A claim about a newly introduced sports facility.
+- An unverified club membership process.
+
+### C. Irrelevant
+If the answer does not concern AITAM, its campus facilities, student activities or campus services:
+
+Status: IRRELEVANT
+
+Action: REJECT the answer.
+
+### D. Factually Incorrect
+If the answer makes a claim that directly contradicts reliable official AITAM information:
+
+Status: FACTUALLY_INCORRECT
+
+Action: REJECT the incorrect answer and provide a clear reason.
+
+### E. Partially Correct
+If the answer contains correct information along with unsupported or incorrect details:
+
+Status: PARTIALLY_CORRECT
+
+Action: Identify the unsupported or incorrect portion. Do not treat the entire answer as fully verified.
+
+## 13. SOURCE PRIORITY
+
+Use the following source priority when validating Campus Life information:
+
+1. Official AITAM website.
+2. Official AITAM department or student activity pages.
+3. Official college notices and circulars.
+4. Official hostel, transport or facility information.
+5. Verified announcements from authorized college representatives.
+6. Other reliable sources, only when appropriate.
+
+Social media posts, student comments and personal opinions must not be treated as official proof unless their authenticity and authorization are established.
+
+## 14. ANTI-HALLUCINATION RULES
+
+The AI must strictly follow these rules:
+
+- Never invent AITAM club names.
+- Never invent college event names or schedules.
+- Never invent hostel fees or regulations.
+- Never invent transport routes or timings.
+- Never invent sports facilities or achievements.
+- Never invent canteen prices or operating hours.
+- Never invent the availability of campus services.
+- Never assume an activity is currently conducted just because it may have been conducted in the past.
+- Never treat general examples as confirmed AITAM facilities.
+- Never create missing facts to make an answer appear complete.
+
+If information is unavailable, classify it as RELEVANT_BUT_UNVERIFIED instead of generating an answer.
+
+## 15. FINAL AI VALIDATION OBJECTIVE
+
+The purpose of this knowledge base is to ensure that AITAM-SLACK accepts only relevant and appropriately supported Campus Life information.
+
+The AI must:
+
+1. Identify whether the question is related to AITAM Campus Life.
+2. Check whether the submitted answer addresses the question.
+3. Verify factual claims using available trusted information.
+4. Accept relevant and supported answers.
+5. Flag relevant but unverified claims.
+6. Reject unrelated answers.
+7. Reject answers that are demonstrably factually incorrect.
+8. Avoid generating answers or inventing information.
+
+FINAL RULE:
+
+Only information related to AITAM Campus Life should be accepted under the Campus Life category. Relevance and factual accuracy must be evaluated separately. Lack of verification must never automatically be treated as irrelevance.

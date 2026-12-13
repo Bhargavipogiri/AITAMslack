@@ -1,0 +1,213 @@
+# AITAM-SLACK KNOWLEDGE BASE
+## CATEGORY: ACADEMICS
+Version: 1.0
+Institution: Aditya Institute of Technology and Management (AITAM)
+Location: K. Kotturu, Tekkali, Srikakulam, Andhra Pradesh
+
+---
+
+## 1. PURPOSE
+
+This knowledge base contains verified academic information about AITAM.
+
+It is intended for validating student-submitted questions and answers through the Grok API.
+
+The AI must validate content only. It must not generate answers, invent college policies or assume missing information.
+
+## 2. INSTITUTION INFORMATION
+
+Institution Name: Aditya Institute of Technology and Management (AITAM)
+
+Established: 2001
+
+Institution Type: Autonomous Institution
+
+Location: K. Kotturu, Tekkali, Srikakulam District, Andhra Pradesh.
+
+Official Website:
+https://www.adityatekkali.edu.in/
+
+Examination Portal:
+https://exams.adityatekkali.edu.in/
+
+## 3. ACADEMIC DEPARTMENTS
+
+The official AITAM department listing includes:
+
+1. Civil Engineering
+2. Electrical and Electronics Engineering (EEE)
+3. Electronics and Communication Engineering (ECE)
+4. Mechanical Engineering
+5. Computer Science and Engineering (CSE)
+6. Information Technology (IT)
+7. Computer Science and Engineering (Artificial Intelligence and Machine Learning)(CSM)
+8. Computer Science and Engineering (Data Science)(CSD)
+9. Management Studies
+10. Computer Applications
+11. Basic Sciences and Humanities (BS&H)
+12. Computer Science and Engineering (Cyber Security)(CSC)
+
+Source:
+https://adityatekkali.edu.in/departments.php
+
+## 4. ACADEMIC PROGRAMMES
+
+The official programme listing includes:
+
+UNDERGRADUATE:
+- B.Tech Civil Engineering
+- B.Tech Electrical and Electronics Engineering
+- B.Tech Electronics and Communication Engineering
+- B.Tech Mechanical Engineering
+- B.Tech Computer Science and Engineering
+- B.Tech Information Technology
+- B.Tech CSE Artificial Intelligence and Machine Learning
+- B.Tech CSE Data Science
+- B.Tech CSE Cyber Security
+
+POSTGRADUATE:
+- M.Tech programmes
+- Master of Business Administration (MBA)
+- Master of Computer Applications (MCA)
+
+Note:
+Programme availability, intake, duration, admission eligibility and affiliation must be checked against the current official programme listing and applicable regulations.
+
+Source:
+https://adityatekkali.edu.in/programs.php
+
+## 5. EXAMINATION INFORMATION
+
+AITAM maintains an online examination service portal.
+
+The portal provides:
+- Examination hall information
+- Latest examination notifications
+- Result announcements
+- Previous question papers
+
+Official portal:
+https://exams.adityatekkali.edu.in/
+
+Important:
+Do not invent examination dates, results, hall-ticket download steps, registration deadlines or revaluation procedures.
+
+For questions about these details, use the latest official examination notification or a verified examination-cell document.
+
+## 6. ACADEMIC REGULATIONS AND SYLLABUS
+
+Academic regulations and syllabus documents are programme-specific and admission-batch-specific.
+
+The AI must check:
+- Programme name
+- Regulation code
+- Admission academic year
+- Applicable semester
+- Official syllabus document
+
+Do not use an old regulation to validate a student from a newer admission batch.
+
+Official source:
+https://www.adityatekkali.edu.in/
+
+## 7. ALLOWED ACADEMIC QUESTION TOPICS
+
+The following topics are considered relevant:
+
+- Departments and branches
+- B.Tech and postgraduate programmes
+- Course structure
+- Academic regulations
+- Subject syllabus
+- Semester subjects
+- Internal examinations
+- External examinations
+- Mid examinations
+- Examination notifications
+- Hall tickets
+- Results
+- Revaluation and recounting
+- Previous question papers
+- Academic calendar
+- Timetables
+- Attendance requirements
+- Faculty and department information
+- Laboratory facilities
+- Academic projects
+- Classwork and semester registration
+
+## 8. QUESTIONS REQUIRING CURRENT VERIFICATION
+
+The following questions are academically relevant but require current official information:
+
+- What is the exact date of the next examination?
+- When will hall tickets be released?
+- What is the current attendance requirement?
+- What is the current examination fee?
+- What is the deadline for examination registration?
+- When will semester results be announced?
+- What is the procedure for revaluation?
+- What is the timetable for my semester?
+- What is the current syllabus for my regulation?
+- Who is the current Head of my department?
+
+Do not accept unsupported factual claims about these topics as verified facts.
+
+## 9. VALIDATION RULES
+
+A question is ACCEPTABLE when:
+- It is related to AITAM academics.
+- It is understandable.
+- It is not spam or abusive content.
+
+An answer is ACCEPTABLE when:
+- It directly addresses the question.
+- It is academically relevant.
+- It is logically consistent.
+- It does not contradict verified AITAM information.
+- It does not present unsupported college-specific claims as confirmed facts.
+
+An answer must be REJECTED when:
+- It is unrelated to the question.
+- It is unrelated to academics.
+- It contains spam or abusive content.
+- It contradicts verified official information.
+- It contains fabricated college procedures or facts.
+
+If a current factual claim cannot be verified, classify it as UNVERIFIED rather than assuming it is correct.
+
+## 10. IMPORTANT AI RESTRICTIONS
+
+- Never invent AITAM information.
+- Never assume that a website or mobile app is officially authorized.
+- Never invent hall-ticket download links.
+- Never invent examination dates or results.
+- Never mix different academic regulations.
+- Never use outdated information as current information.
+- Do not reject a correct answer merely because it uses different wording.
+- Do not require an official URL in every valid student answer.
+- Evaluate the meaning of the answer, not just keyword matches.
+- Do not generate an answer for the student.
+
+## 11. SOURCE PRIORITY
+
+Use this order when validating academic claims:
+
+1. Latest official AITAM notification or circular.
+2. Official AITAM examination portal.
+3. Applicable official academic regulation and syllabus.
+4. Official AITAM department webpage.
+5. Official AITAM institutional website.
+
+If two sources conflict, prefer the applicable newer official document and do not silently combine conflicting facts.
+
+## 12. VERIFICATION STATUS
+
+The institution details, listed departments, programme categories and examination portal services above are based on publicly available AITAM website information.
+
+Detailed examination rules, attendance requirements, hall-ticket procedures, semester dates, current faculty assignments and other changing policies must be confirmed using the latest applicable official documents.
+
+Knowledge Base Status: PARTIALLY VERIFIED
+
+there is an app called cloudilya it is a aitam official app for all information,it was a new app recently developed all the stdent activities like attendence,marks etc all details related to student is there,who ever login in that app in the college,those information will be added
+

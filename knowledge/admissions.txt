@@ -1,0 +1,337 @@
+# AITAM-SLACK KNOWLEDGE BASE
+# CATEGORY: ADMISSIONS
+
+Version: 1.0
+Institution: Aditya Institute of Technology and Management (AITAM)
+Location: K. Kotturu, Tekkali, Srikakulam District, Andhra Pradesh
+Counselling Code: ADIT
+
+==================================================
+1. PURPOSE
+==================================================
+
+This knowledge base is designed to validate questions and answers submitted by students about AITAM admissions.
+
+The AI must:
+- Identify admission-related questions.
+- Check whether answers are relevant.
+- Compare factual claims with verified admission information.
+- Reject unrelated and contradictory answers.
+- Avoid inventing admission policies.
+- Avoid generating answers.
+
+==================================================
+2. OFFICIAL SOURCES
+==================================================
+
+Official Website:
+https://adityatekkali.edu.in/
+
+Admissions Page:
+https://adityatekkali.edu.in/newsite/aitam/admissions.php
+
+Admission Procedure:
+https://adityatekkali.edu.in/circulars/office/Admission%20Procedure.pdf
+
+College Fee Page:
+https://adityatekkali.edu.in/newsite/aitam/collegefee.php
+
+Contact Email:
+info@adityatekkali.edu.in
+
+Admission Contact Numbers displayed on the website:
+92466 57908
+92466 57913
+
+==================================================
+3. PROGRAMMES
+==================================================
+
+The official website lists these programme categories:
+
+UNDERGRADUATE:
+- Bachelor of Technology (B.Tech)
+
+POSTGRADUATE:
+- Master of Technology (M.Tech)
+- Master of Business Administration (MBA)
+
+DIPLOMA:
+- Polytechnic
+
+Additional BBA and BCA programmes appear in some published admission-related material. Their current availability must be confirmed for the relevant admission year.
+
+==================================================
+4. B.TECH ADMISSION
+==================================================
+
+The published AITAM admission procedure describes:
+
+A-CATEGORY:
+- Convenor's quota.
+- EAPCET qualification for eligible first-year B.Tech applicants.
+- Merit-based counselling.
+- Applicable reservation rules.
+- Local and non-local status requirements.
+
+B-CATEGORY:
+- Management quota.
+- Admissions handled by college management.
+- Applicable APSCHE guidelines.
+
+LATERAL ENTRY:
+- Eligible Diploma and B.Sc. holders may seek second-year B.Tech admission.
+- ECET-based admission through the applicable counselling process.
+- Current eligibility rules must be checked.
+
+IMPORTANT:
+Verify the latest admission notification before confirming current seat percentages, eligibility and counselling rules.
+
+==================================================
+5. M.TECH ADMISSION
+==================================================
+
+Published admission procedure:
+
+A-CATEGORY:
+- Convenor-based admission.
+- GATE/PGECET rank considered.
+- Applicable reservation rules.
+
+B-CATEGORY:
+- College management admission.
+- Applicable APSCHE and university eligibility rules.
+
+Verify current specialization-wise requirements.
+
+==================================================
+6. MBA ADMISSION
+==================================================
+
+Published admission procedure:
+
+A-CATEGORY:
+- Admission through the ICET convenor.
+- Applicable reservation rules.
+
+B-CATEGORY:
+- Admission through college management.
+- Applicable government and counselling rules.
+
+Verify the current admission notification before confirming eligibility.
+
+==================================================
+7. ONLINE ADMISSION FORM
+==================================================
+
+The published online admission form requests:
+
+- Applicant full name
+- Father's name
+- Parent occupation
+- Phone number
+- Programme
+- Branch or discipline
+- Category and caste
+- Nationality
+- Religion
+- Email
+- Date of birth
+- Gender
+- Entrance examination rank, if applicable
+- Fee reimbursement eligibility
+- Local/non-local/NRI details
+- Address
+
+These are form fields. Do not treat them as a complete official list of required supporting documents.
+
+==================================================
+8. ADMISSION FEES
+==================================================
+
+AITAM publishes a college fee page.
+
+Fee information may vary by:
+- Admission year
+- Programme
+- Branch
+- A-Category or B-Category
+- NRI status
+- Government fee orders
+- Fee reimbursement eligibility
+
+Do not assume old fee figures are current.
+
+Do not invent:
+- Tuition fees
+- Management quota fees
+- Hostel charges
+- Transport fees
+- Scholarship amounts
+- Payment deadlines
+- Refund amounts
+
+Use the latest applicable official fee notification.
+
+==================================================
+9. SCHOLARSHIPS AND FEE REIMBURSEMENT
+==================================================
+
+Scholarship and fee reimbursement information must be validated using:
+- Current AITAM scholarship notifications.
+- Applicable government rules.
+- Current eligibility criteria.
+- Official admission-year documents.
+
+Do not promise that a student will receive a scholarship or fee reimbursement without verified eligibility information.
+
+==================================================
+10. REQUIRED DOCUMENTS
+==================================================
+
+The exact admission document checklist must be obtained from the current official admission notification or admission office.
+
+Potential document topics include:
+- SSC/10th certificate
+- Intermediate/12th marks memo
+- Entrance examination rank card
+- Entrance examination hall ticket
+- Transfer certificate
+- Study certificates
+- Caste certificate, where applicable
+- Income certificate, where applicable
+- Aadhaar or other accepted identity proof
+- Passport-size photographs
+
+IMPORTANT:
+This is a list of possible document types, not a confirmed mandatory checklist. Do not tell applicants that every item is compulsory.
+
+==================================================
+11. ALLOWED ADMISSION QUESTION TOPICS
+==================================================
+
+The following topics are relevant:
+
+- AITAM admission process
+- B.Tech admissions
+- M.Tech admissions
+- MBA admissions
+- Diploma admissions
+- BBA/BCA availability
+- EAPCET admissions
+- ECET lateral entry
+- PGECET admissions
+- GATE admission eligibility
+- ICET admissions
+- A-Category admission
+- B-Category admission
+- Management quota
+- Counselling process
+- Branch availability
+- Admission eligibility
+- Required documents
+- Application procedure
+- Tuition fees
+- Fee payment
+- Fee reimbursement
+- Scholarships
+- NRI admissions
+- Local/non-local eligibility
+- Admission contact details
+
+==================================================
+12. QUESTIONS REQUIRING CURRENT VERIFICATION
+==================================================
+
+Examples:
+
+- What is the current B.Tech fee?
+- What is the current management quota fee?
+- What is the admission deadline?
+- What is the current EAPCET cutoff?
+- What is the required rank for CSE?
+- Are admissions open now?
+- What documents are compulsory?
+- What is the current scholarship amount?
+- Is fee reimbursement available?
+- What is the current branch-wise intake?
+- Is a particular programme available this year?
+
+These are relevant questions but require current official evidence.
+
+==================================================
+13. AI VALIDATION RULES
+==================================================
+
+ACCEPT a question when it is relevant to AITAM admissions.
+
+ACCEPT an answer when:
+- It directly addresses the admission question.
+- It is relevant to the admission category.
+- It does not contradict verified official information.
+- It does not invent admission rules or guarantees.
+
+REJECT an answer when:
+- It is unrelated to admissions.
+- It does not answer the question.
+- It contains spam or abusive material.
+- It contradicts verified admission information.
+- It makes fabricated claims about admission guarantees.
+
+UNVERIFIED:
+Use this result when an answer contains a current factual claim for which the knowledge base has insufficient evidence.
+
+Do not confuse a relevant question with a verified answer.
+
+==================================================
+14. STRICT AI RESTRICTIONS
+==================================================
+
+- Do not invent admission deadlines.
+- Do not invent EAPCET or ECET cutoffs.
+- Do not invent fees.
+- Do not promise admission.
+- Do not promise scholarships.
+- Do not invent document requirements.
+- Do not confuse B.Tech first-year admission with lateral entry.
+- Do not confuse A-Category with B-Category.
+- Do not use an outdated admission notification as current.
+- Do not reject a valid answer simply because it uses different wording.
+- Do not require an official link in every answer.
+- Do not generate answers for students.
+
+==================================================
+15. SOURCE PRIORITY
+==================================================
+
+1. Latest official AITAM admission notification.
+2. Current official AITAM admissions page.
+3. Current government/APSCHE counselling notification.
+4. Applicable official fee order.
+5. Official AITAM programme and department pages.
+6. Older institutional reports, only for historical context.
+
+If official sources conflict, do not guess. Mark the claim UNVERIFIED until the applicable current document is confirmed.
+
+==================================================
+16. KNOWLEDGE BASE STATUS
+==================================================
+
+Status: PARTIALLY VERIFIED
+
+Verified from published AITAM sources:
+- Institution and counselling code.
+- Programme categories listed on the website.
+- Published admission procedure.
+- Published online admission form fields.
+- Admission contact information.
+
+Requires additional confirmation:
+- Current admission-year eligibility.
+- Current seat allocation.
+- Current branch-wise intake.
+- Current tuition fees.
+- Current management quota fees.
+- Current scholarship rules.
+- Current document checklist.
+- Current application deadlines.

@@ -49,14 +49,11 @@ foreach ($lines as $line) {
         $value = substr($value, 1, -1);
     }
 
-    if (getenv($name) === false) {
+    $currentValue = getenv($name);
+    if ($currentValue === false || trim($currentValue) === '') {
         putenv($name . '=' . $value);
         $_ENV[$name] = $value;
     }
-}
-
-if (!getenv('XAI_API_KEY')) {
-    error_log('AI CONFIGURATION ERROR: XAI_API_KEY is missing.');
 }
 
 if (!getenv('XAI_MODEL')) {
