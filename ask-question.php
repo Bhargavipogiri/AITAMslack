@@ -426,12 +426,12 @@ require __DIR__ . '/includes/header.php';
 ?>
 
 <link rel="stylesheet" href="./assets/css/root.css">
-<link rel="stylesheet" href="./assets/css/ask-question.css?v=2">
+<link rel="stylesheet" href="./assets/css/ask-question.css?v=3">
 
 <main id="ask-question-page" class="ask-question-page">
 
     <div class="ask-question-heading">
-        <h1>Ask a Question</h1>
+        <h1 >Ask a Question</h1>
         <p>
             Have a doubt or need help? Share your question with the AITAM
             community and get answers from fellow students.
