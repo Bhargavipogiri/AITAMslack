@@ -397,3 +397,21 @@ body[data-theme="dark"] #ask-question-page .ask-question-heading h1 {
         width: 100%;
     }
 }
+
+
+/* =========================================
+   ASK QUESTION PAGE - DARK MODE HEADING FIX
+   Only fixes the three invisible headings.
+========================================= */
+
+html[data-theme="dark"] #ask-question-page .ask-question-form-title,
+html[data-theme="dark"] #ask-question-page .aq-sidebar-title {
+    color: #f1f5f9 !important;
+}
+
+/* Preserve readable text in light mode */
+html[data-theme="light"] #ask-question-page .ask-question-form-title,
+html[data-theme="light"] #ask-question-page .aq-sidebar-title {
+    color: inherit;
+}
+
