@@ -1,4 +1,3 @@
-
 <?php
 require_once __DIR__ . '/includes/auth.php';
 require_admin();
@@ -52,11 +51,12 @@ if ($_SERVER["REQUEST_METHOD"] === "POST") {
                 (int)$userId,
                 $action === "restrict"
             );
+
             $_SESSION["flash_message"] = $statusMessage;
             $_SESSION["flash_message_type"] = $updated ? "success" : "danger";
-        } catch (PDOException $e) {
+        } catch (Throwable $e) {
             error_log("User status update failed: " . $e->getMessage());
-            $_SESSION["flash_message"] = "Unable to update the account status. Please try again.";
+            $_SESSION["flash_message"] = "Unable to update the account status: " . $e->getMessage();
             $_SESSION["flash_message_type"] = "danger";
         }
     } else {
