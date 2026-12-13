@@ -1522,3 +1522,73 @@ body.modal-open {
 .details-button {
     text-decoration: none;
 }
+/* =================================
+   DARK MODE - EVENTS SECTION HEADINGS
+================================= */
+
+[data-theme="dark"] .events-page .featured-section h2,
+[data-theme="dark"] .events-page .featured-section h3,
+[data-theme="dark"] .events-page .events-list-section h2,
+[data-theme="dark"] .events-page .past-events-section h2,
+[data-theme="dark"] .events-page .memory-section h2,
+[data-theme="dark"] .events-page .section-title,
+[data-theme="dark"] .events-page .section-heading {
+    color: #F1F5F9 !important;
+}
+
+/* Featured Event / No Featured Event */
+[data-theme="dark"] .events-page .featured-title,
+[data-theme="dark"] .events-page .featured-heading {
+    color: #F1F5F9 !important;
+}
+
+/* Upcoming Events / Past Events / Campus Memories */
+[data-theme="dark"] .events-page .section-title {
+    color: #F1F5F9 !important;
+}
+
+/* No Events Found */
+[data-theme="dark"] .events-page .no-events,
+[data-theme="dark"] .events-page #noEvents,
+[data-theme="dark"] .events-page .empty-state h3,
+[data-theme="dark"] .events-page .empty-state h2 {
+    color: #F1F5F9 !important;
+}
+/* =====================================
+   DARK MODE - NO EVENTS FOUND
+===================================== */
+
+[data-theme="dark"] .events-page .no-events h3 {
+    color: #F1F5F9 !important;
+}
+
+[data-theme="dark"] .events-page .no-events p {
+    color: #C0D0E0 !important;
+}
+
+[data-theme="dark"] .events-page .no-events i {
+    color: #80B9F0 !important;
+}
+
+
+/* =====================================
+   DARK MODE - PAST EVENTS
+===================================== */
+
+[data-theme="dark"] .events-page .past-list-heading h2 {
+    color: #F1F5F9 !important;
+}
+
+[data-theme="dark"] .events-page .past-list-heading p {
+    color: #C0D0E0 !important;
+}
+
+/* Campus Highlights label */
+[data-theme="dark"] .events-page .past-list-heading .section-label {
+    color: #80B9F0 !important;
+}
+/* DARK MODE - EVENTS CLOSING DESCRIPTION */
+[data-theme="dark"] .events-page .events-closing p {
+    color: #405A73 !important;
+    opacity: 1 !important;
+}

@@ -253,3 +253,77 @@
         height: 300px;
     }
 }
+
+/* =========================================
+   COLLEGE CONNECT - EVENT DETAILS DARK MODE
+   Uses the same selector as event.css
+========================================= */
+
+[data-theme="dark"] .event-details-page {
+    background: var(--bg-app, #0B172A);
+    color: var(--text-primary, #F1F5F9);
+}
+
+/* Event title */
+[data-theme="dark"] .event-details-page h1,
+[data-theme="dark"] .event-details-page h2 {
+    color: var(--text-primary, #F1F5F9);
+}
+
+/* Information and description cards */
+[data-theme="dark"] .event-details-page .details-information,
+[data-theme="dark"] .event-details-page .details-description {
+    background: var(--bg-surface, #14243B);
+    border-color: var(--border-default, #29415E);
+}
+
+/* Information headings */
+[data-theme="dark"] .event-details-page .details-information h2,
+[data-theme="dark"] .event-details-page .details-description h2 {
+    color: var(--text-primary, #F1F5F9);
+}
+
+/* Date, time, venue and category values */
+[data-theme="dark"] .event-details-page .detail-item p {
+    color: var(--text-primary, #F1F5F9);
+}
+
+/* Labels and description */
+[data-theme="dark"] .event-details-page .detail-item span,
+[data-theme="dark"] .event-details-page .details-description p {
+    color: var(--text-secondary, #C0D0E0);
+}
+
+/* Icons */
+[data-theme="dark"] .event-details-page .detail-item > i {
+    background: #203A59;
+    color: #8BC9F5;
+}
+
+/* Category badge */
+[data-theme="dark"] .event-details-page .details-category {
+    background: #203A59;
+    color: #BDE8F5;
+}
+
+/* Event poster container */
+[data-theme="dark"] .event-details-page .details-image {
+    background: #14243B;
+    border-color: #29415E;
+}
+
+/* Back button */
+[data-theme="dark"] .event-details-page .back-button {
+    color: #80B9F7;
+}
+
+/* Information note */
+[data-theme="dark"] .event-details-page .details-note {
+    background: #203A59;
+    border-color: #29415E;
+    color: #D4E3F1;
+}
+
+[data-theme="dark"] .event-details-page .details-note i {
+    color: #8BC9F5;
+}
