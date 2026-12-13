@@ -25,8 +25,7 @@ $footerRoot = $footerInAdmin ? '../' : '';
 
             <a class="footer-brand-link" href="<?= $footerRoot ?>index.php">
 
-                <img
-                    src="<?= $footerRoot ?>assets/images/logo.png"
+                <img src="https://adityatekkali.edu.in/ahlaad2k26/aitamsinglelogo.png"
                     alt="AITAM College Logo"
                     class="footer-logo"
                 >
@@ -52,13 +51,13 @@ $footerRoot = $footerInAdmin ? '../' : '';
 
                 <div>
                     <a href="<?= $footerRoot ?>index.php">Home</a>
-                    <a href="<?= $footerRoot ?>questions.php">Questions</a>
+                    <a href="<?= $footerRoot ?>question-history.php">Questions</a>
                     <a href="<?= $footerRoot ?>events.php">Events</a>
-                    <a href="<?= $footerRoot ?>answers.php">Answers</a>
+                    <a href="<?= $footerRoot ?>leaderboard.php">Leaderboard</a>
                 </div>
 
                 <div>
-                    <a href="<?= $footerRoot ?>leaderboard.php">Leaderboard</a>
+                    
                     <a href="<?= $footerRoot ?>report.php">Report</a>
                     <a href="<?= $footerRoot ?>terms.php">Terms and Conditions</a>
                     <a href="<?= $footerRoot ?>about.php">About</a>
@@ -116,9 +115,15 @@ $footerRoot = $footerInAdmin ? '../' : '';
 
         <span>© <?= date('Y') ?> AITAM-SLACK</span>
 
-        <span class="footer-developed">
-            Developed By <strong>CSM Department</strong>
-        </span>
+        <div class="footer-developed">
+            <span class="footer-developed-prefix">Developed By</span>
+            <div class="csm-dept-section">
+                <strong class="csm-dept-label">CSM Department</strong>
+                <a class="csm-developers-link" id="csmDevelopersLink" href="<?= $footerRoot ?>developers.php">
+                    View All Developers <span aria-hidden="true">→</span>
+                </a>
+            </div>
+        </div>
 
         <span>Built for a more connected campus.</span>
 
@@ -141,6 +146,10 @@ $footerRoot = $footerInAdmin ? '../' : '';
     width: 100%;
     margin: 0;
     padding: 48px 0 0;
+    clear: both;
+    position: relative;
+    isolation: isolate;
+    flex-shrink: 0;
 
     background: #0f2854 !important;
     background-image: none !important;
@@ -182,6 +191,10 @@ $footerRoot = $footerInAdmin ? '../' : '';
     justify-content: center;
 }
 
+.site-footer .footer-brand {
+    margin: 0;
+}
+
 .footer-brand-link {
     display: flex;
     align-items: center;
@@ -197,9 +210,16 @@ $footerRoot = $footerInAdmin ? '../' : '';
 
     object-fit: contain;
     border-radius: 50%;
-    background: #ffffff;
+    background: var(--color-white, #ffffff);
 
     flex-shrink: 0;
+}
+
+.site-footer .footer-brand .footer-logo {
+    width: 45px;
+    height: 45px;
+    padding: 3px;
+    background: #ffffff;
 }
 
 .footer-brand-name {
@@ -306,6 +326,11 @@ $footerRoot = $footerInAdmin ? '../' : '';
     font-size: 12px;
     font-weight: 600;
 }
+.site-footer .college-link:hover {
+    color: #4988C4 !important;
+    -webkit-text-fill-color: #c4e0fa !important;
+    opacity: 1;
+}
 
 /* =====================================
    CONTACT US
@@ -359,6 +384,67 @@ $footerRoot = $footerInAdmin ? '../' : '';
 .footer-developed strong {
     color: #ffffff !important;
     font-weight: 700;
+}
+
+.footer-developed {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+    min-height: 24px;
+    white-space: nowrap;
+}
+
+.footer-developed-prefix {
+    white-space: nowrap;
+}
+
+.csm-dept-section {
+    position: relative;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+}
+
+.csm-dept-label {
+    color: #ffffff !important;
+    font-size: 12px;
+    font-weight: 700;
+    line-height: 1.2;
+}
+
+.csm-developers-link {
+    position: absolute;
+    left: 50%;
+    bottom: 100%;
+    z-index: 2;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-height: 32px;
+    padding: 7px 12px;
+    border: 1px solid rgba(196, 224, 250, 0.42);
+    border-radius: 6px;
+    background: #4988C4;
+    box-shadow: 0 4px 12px rgba(0, 0, 0, 0.22);
+    opacity: 0;
+    transform: translate(-50%, 6px);
+    pointer-events: none;
+    color: #ffffff !important;
+    font-size: 11px;
+    font-weight: 600;
+    line-height: 1.2;
+    text-decoration: none;
+    white-space: nowrap;
+    transition:
+        opacity 0.25s ease,
+        transform 0.25s ease;
+}
+
+.csm-dept-section:hover .csm-developers-link {
+    opacity: 1;
+    transform: translate(-50%, 0);
+    pointer-events: auto;
 }
 
 /* =====================================
@@ -432,6 +518,11 @@ $footerRoot = $footerInAdmin ? '../' : '';
         height: 48px;
     }
 
+    .site-footer .footer-brand .footer-logo {
+        width: 45px;
+        height: 45px;
+    }
+
     .footer-brand-name {
         font-size: 15px;
     }
@@ -471,6 +562,15 @@ $footerRoot = $footerInAdmin ? '../' : '';
         gap: 8px;
 
         font-size: 11px;
+    }
+
+    .footer-developed {
+        min-height: 24px;
+        white-space: normal;
+    }
+
+    .csm-developers-link {
+        max-width: calc(100vw - 40px);
     }
 
 }
