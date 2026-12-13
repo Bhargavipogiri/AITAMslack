@@ -1,5 +1,10 @@
 <?php
 
+$otpMailerPath = __DIR__ . '/../../includes/otp_mailer.php';
+if (file_exists($otpMailerPath)) {
+    require_once $otpMailerPath;
+}
+
 function update_user_restriction(PDO $pdo, int $userId, bool $restrict): array
 {
     $adminId = filter_var(
@@ -13,7 +18,8 @@ function update_user_restriction(PDO $pdo, int $userId, bool $restrict): array
     }
 
     $identityStmt = $pdo->prepare(
-        'SELECT u.email AS user_email,
+        'SELECT u.full_name AS user_name,
+                u.email AS user_email,
                 u.role AS user_role,
                 u.status AS user_status,
                 au.email AS admin_email
@@ -121,12 +127,32 @@ function update_user_restriction(PDO $pdo, int $userId, bool $restrict): array
         throw $exception;
     }
 
-    return [
-        true,
-        $restrict
-            ? 'User account restricted successfully.'
-            : 'User account unblocked successfully.'
-    ];
+    $baseMessage = $restrict
+        ? 'User account restricted successfully.'
+        : 'User account unblocked successfully.';
+
+    // Send notification email automatically for every admin page calling this function
+    if (function_exists('sendAccountStatusEmail')) {
+        try {
+            $delivery = sendAccountStatusEmail(
+                trim((string)$identity['user_email']),
+                trim((string)($identity['user_name'] ?? 'Student')),
+                $status
+            );
+
+            if (!empty($delivery['ok'])) {
+                $baseMessage .= ' Notification email sent to ' . trim((string)$identity['user_email']) . '.';
+            } else {
+                $errDetail = (string)($delivery['error'] ?? 'Unknown delivery error.');
+                $baseMessage .= ' (Notification email failed: ' . $errDetail . ')';
+            }
+        } catch (Throwable $mailEx) {
+            error_log('User status notification email failed: ' . $mailEx->getMessage());
+            $baseMessage .= ' (Notification email failed.)';
+        }
+    }
+
+    return [true, $baseMessage];
 }
 
 function update_user_restriction_from_record(
