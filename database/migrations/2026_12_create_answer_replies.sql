@@ -5,7 +5,7 @@ CREATE TABLE IF NOT EXISTS answer_replies (
     parent_id INT DEFAULT NULL,
     content TEXT NOT NULL,
     publication_status
-        ENUM('PENDING', 'APPROVED', 'REJECTED')
+        ENUM('APPROVED', 'REJECTED')
         NOT NULL DEFAULT 'APPROVED',
     deleted_at DATETIME DEFAULT NULL,
     created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,

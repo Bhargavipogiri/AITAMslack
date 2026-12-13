@@ -56,6 +56,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $_SESSION['flash_message'] = 'Enter a valid topic, fact, and source reference.';
         } else {
             try {
+                $pdo->beginTransaction();
+
                 $insert = $pdo->prepare(
                     'INSERT INTO verified_college_facts
                         (category, fact_text, source_reference, created_by, verified_by)
@@ -69,8 +71,34 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     ':created_by' => $adminId,
                     ':verified_by' => $adminId,
                 ]);
+
+                $factId = (int)$pdo->lastInsertId();
+                $activity = $pdo->prepare(
+                    'INSERT INTO admin_activity_logs
+                        (admin_id, module, action_type, target_id, description, old_values, new_values, ip_address)
+                     VALUES
+                        (:admin_id, :module, :action_type, :target_id, :description, :old_values, :new_values, :ip_address)'
+                );
+                $activity->execute([
+                    ':admin_id' => (int)$adminId,
+                    ':module' => 'verified_facts',
+                    ':action_type' => 'created',
+                    ':target_id' => $factId,
+                    ':description' => 'Administrator added a verified college fact',
+                    ':old_values' => null,
+                    ':new_values' => json_encode(
+                        ['category' => $category],
+                        JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE
+                    ),
+                    ':ip_address' => $_SERVER['REMOTE_ADDR'] ?? null
+                ]);
+
+                $pdo->commit();
                 $_SESSION['flash_message'] = 'Verified college fact added.';
             } catch (PDOException $exception) {
+                if ($pdo->inTransaction()) {
+                    $pdo->rollBack();
+                }
                 error_log('Verified college fact insert failed: ' . $exception->getCode());
                 $_SESSION['flash_message'] = 'Unable to save the verified fact.';
             }
@@ -89,6 +117,17 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $_SESSION['flash_message'] = 'Invalid verified fact.';
         } else {
             try {
+                $pdo->beginTransaction();
+
+                $factLookup = $pdo->prepare(
+                    'SELECT category, status
+                     FROM verified_college_facts
+                     WHERE id = :id
+                     FOR UPDATE'
+                );
+                $factLookup->execute([':id' => $factId]);
+                $fact = $factLookup->fetch(PDO::FETCH_ASSOC);
+
                 $retire = $pdo->prepare(
                     "UPDATE verified_college_facts
                      SET status = 'RETIRED'
@@ -96,10 +135,40 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                        AND status = 'APPROVED'"
                 );
                 $retire->execute([':id' => $factId]);
-                $_SESSION['flash_message'] = $retire->rowCount() === 1
-                    ? 'Verified fact retired.'
-                    : 'The fact was not found or was already retired.';
+
+                if ($retire->rowCount() === 1 && $fact) {
+                    $activity = $pdo->prepare(
+                        'INSERT INTO admin_activity_logs
+                            (admin_id, module, action_type, target_id, description, old_values, new_values, ip_address)
+                         VALUES
+                            (:admin_id, :module, :action_type, :target_id, :description, :old_values, :new_values, :ip_address)'
+                    );
+                    $activity->execute([
+                        ':admin_id' => (int)$_SESSION['admin_id'],
+                        ':module' => 'verified_facts',
+                        ':action_type' => 'retired',
+                        ':target_id' => (int)$factId,
+                        ':description' => 'Administrator retired a verified college fact',
+                        ':old_values' => json_encode(
+                            ['category' => $fact['category'], 'status' => $fact['status']],
+                            JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE
+                        ),
+                        ':new_values' => json_encode(
+                            ['category' => $fact['category'], 'status' => 'RETIRED'],
+                            JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE
+                        ),
+                        ':ip_address' => $_SERVER['REMOTE_ADDR'] ?? null
+                    ]);
+                    $pdo->commit();
+                    $_SESSION['flash_message'] = 'Verified fact retired.';
+                } else {
+                    $pdo->rollBack();
+                    $_SESSION['flash_message'] = 'The fact was not found or was already retired.';
+                }
             } catch (PDOException $exception) {
+                if ($pdo->inTransaction()) {
+                    $pdo->rollBack();
+                }
                 error_log('Verified college fact retirement failed: ' . $exception->getCode());
                 $_SESSION['flash_message'] = 'Unable to retire the verified fact.';
             }

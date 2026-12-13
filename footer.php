@@ -1,450 +1,495 @@
-<?php
-require_once __DIR__ . '/admin/includes/platform-settings.php';
 
-$platformName = $platformSettings['platform_name'] ?? 'AITAM SLACK';
-$platformDescription = $platformSettings['platform_description'] ?? 'AITAM COMMUNITY';
-$supportEmail = $platformSettings['support_email'] ?? '';
+<?php
+if (!isset($platformSettings) || !is_array($platformSettings)) {
+    require_once __DIR__ . '/admin/includes/platform-settings.php';
+}
+
+$footerSupportEmail = trim((string)($platformSettings['support_email'] ?? ''));
+if ($footerSupportEmail === '') {
+    $footerSupportEmail = 'aitamslack2000@gmail.com';
+}
+$footerSupportEmail = htmlspecialchars($footerSupportEmail, ENT_QUOTES, 'UTF-8');
+
+$footerInAdmin = (basename(dirname($_SERVER['SCRIPT_NAME'] ?? '')) === 'admin');
+$footerRoot = $footerInAdmin ? '../' : '';
 ?>
-<footer class="main-footer">
+
+</main>
+
+<footer class="site-footer" id="campus-updates">
 
     <div class="footer-container">
 
-        <!-- Brand Section -->
+        <!-- BRAND AND COLLEGE ADDRESS -->
         <div class="footer-brand">
 
-            <a href="index.php" class="footer-brand-link">
+            <a class="footer-brand-link" href="<?= $footerRoot ?>index.php">
 
-                <div class="footer-logo-box">
-                    <img src="https://adityatekkali.edu.in/ahlaad2k26/aitamsinglelogo.png"
-                        alt="AITAM College Logo"
-                        width="44"
-                        height="44"
-                        class="footer-logo">
-                </div>
+                <img
+                    src="<?= $footerRoot ?>assets/images/logo.png"
+                    alt="AITAM College Logo"
+                    class="footer-logo"
+                >
 
-                <div class="footer-brand-text">
-                    <h2><?= htmlspecialchars($platformName, ENT_QUOTES, 'UTF-8') ?></h2>
-                    <span><?= htmlspecialchars($platformDescription, ENT_QUOTES, 'UTF-8') ?></span>
-                </div>
+                <span class="footer-brand-name">AITAM-SLACK</span>
 
             </a>
 
+            <p class="footer-address">
+                Aditya Institute of Technology and Management<br>
+                K. Kotturu, Tekkali,<br>
+                Srikakulam District, Andhra Pradesh - 532 201.
+            </p>
+
         </div>
 
-        <!-- Quick Links -->
-        <div class="footer-links">
+        <!-- QUICK LINKS -->
+        <div class="footer-column">
 
             <h3>Quick Links</h3>
 
-            <div class="footer-links-columns">
+            <div class="footer-links">
 
-                <!-- First Four Links -->
-                <div class="footer-links-column">
-                    <a href="index.php">Home</a>
-                    <a href="question-history.php">Questions</a>
-                    <a href="index.php#events">Events</a>
-                    <a href="answer.php">Answers</a>
+                <div>
+                    <a href="<?= $footerRoot ?>index.php">Home</a>
+                    <a href="<?= $footerRoot ?>questions.php">Questions</a>
+                    <a href="<?= $footerRoot ?>events.php">Events</a>
+                    <a href="<?= $footerRoot ?>answers.php">Answers</a>
                 </div>
 
-                <!-- Remaining Three Links -->
-                <div class="footer-links-column">
-                    <a href="leaderboard.php">Leaderboard</a>
-                    <a href="report.php">Report</a>
-                    <a href="terms.php">Terms and Conditions</a>
+                <div>
+                    <a href="<?= $footerRoot ?>leaderboard.php">Leaderboard</a>
+                    <a href="<?= $footerRoot ?>report.php">Report</a>
+                    <a href="<?= $footerRoot ?>terms.php">Terms and Conditions</a>
+                    <a href="<?= $footerRoot ?>about.php">About</a>
                 </div>
-
             </div>
 
         </div>
 
-        <!-- About Section -->
-        <div class="footer-about">
+        <!-- ABOUT AITAM COLLEGE -->
+        <div class="footer-column footer-about">
 
-            <h3>About <?= htmlspecialchars($platformName, ENT_QUOTES, 'UTF-8') ?></h3>
+            <h3>About AITAM College</h3>
 
             <p>
-                A collaborative campus platform where students and faculty connect, ask questions, share knowledge, and learn together.
+                Sri Aditya Educational Society (ESTD-2001) started
+                a Technical Institution to impart the highest
+                quality education and standards in the North
+                Coastal region of Andhra Pradesh.
             </p>
+
+            <a
+                href="https://adityatekkali.edu.in/newsite/aitam/about.php"
+                target="_blank"
+                rel="noopener noreferrer"
+                class="college-link"
+            >
+                Know More About AITAM →
+            </a>
 
         </div>
 
-        <!-- Contact Us -->
-        <div class="footer-contact">
+        <!-- CONTACT US -->
+        <div class="footer-column footer-contact">
 
             <h3>Contact Us</h3>
 
-            <p>
-                <span class="contact-label">Email</span>
+            <span class="contact-heading">Email</span>
 
-                <a href="mailto:<?= htmlspecialchars($supportEmail, ENT_QUOTES, 'UTF-8') ?>">
-                    <?= htmlspecialchars($supportEmail, ENT_QUOTES, 'UTF-8') ?>
-                </a>
-            </p>
+            <a href="mailto:<?= $footerSupportEmail ?>">
+                <?= $footerSupportEmail ?>
+            </a>
 
-            <p>
-                <span class="contact-label">Support</span>
-                <a href="report.php">Report an Issue</a>
-            </p>
+            <span class="contact-heading">Support</span>
+
+            <a href="<?= $footerRoot ?>report.php">
+                Report an Issue
+            </a>
 
         </div>
 
     </div>
 
-
-
-    <!-- Bottom Section -->
+    <!-- FOOTER BOTTOM -->
     <div class="footer-bottom">
 
-        <p>
-            &copy; <?= date("Y") ?>
-            <?= htmlspecialchars($platformName, ENT_QUOTES, 'UTF-8') ?>
-        </p>
+        <span>© <?= date('Y') ?> AITAM-SLACK</span>
 
-        <details class="footer-developer">
-            <summary>Developed By <strong>CSM Dept</strong></summary>
-           <button><a href="developers.php">View All Developers</a></button>
-        </details>
+        <span class="footer-developed">
+            Developed By <strong>CSM Department</strong>
+        </span>
 
-        <p>
-            Built for a more connected campus.
-        </p>
+        <span>Built for a more connected campus.</span>
 
     </div>
 
 </footer>
 
-
 <style>
 
-/* Main Footer */
-.main-footer {
-    width: 100%;
-    background: var(--gradient-brand);
-    color: var(--text-on-brand);
-    padding: 30px 4% 18px;
-    font-family: var(--font-family-base);
+/* =====================================
+   FOOTER MAIN
+===================================== */
+
+.site-footer,
+.site-footer * {
     box-sizing: border-box;
 }
 
-/* Main Container */
-.footer-container {
-    max-width: 1300px;
-    margin: auto;
+.site-footer {
+    width: 100%;
+    margin: 0;
+    padding: 48px 0 0;
 
-    display: grid;
-    grid-template-columns: 1.25fr 1fr 1fr 1.15fr;
+    background: #0f2854 !important;
+    background-image: none !important;
 
-    column-gap: 40px;
-    align-items: start;
-    padding-bottom: 22px;
+    color: #ffffff !important;
+    font-family: var(--font-family-base, Arial, sans-serif);
 }
 
-/* Brand Section */
+/* =====================================
+   MAIN CONTAINER
+===================================== */
+
+.footer-container {
+    width: 100%;
+    max-width: 1500px;
+    min-height: 230px;
+
+    margin: 0 auto;
+    padding: 20px 6% 42px;
+
+    display: grid;
+
+    grid-template-columns: 1.25fr 1fr 1.25fr 0.9fr;
+
+    column-gap: 35px;
+
+    /* Vertically center all footer sections */
+    align-items: center;
+}
+
+/* =====================================
+   BRAND AND LOGO
+===================================== */
+
 .footer-brand {
     display: flex;
-    align-items: center;
-    gap: 12px;
+    flex-direction: column;
+    align-items: flex-start;
+    justify-content: center;
 }
 
 .footer-brand-link {
     display: flex;
     align-items: center;
     gap: 12px;
-    flex-shrink: 0;
+
     text-decoration: none;
-    transition: var(--transition-fast);
-}
-
-.main-footer .footer-brand-link:hover,
-.main-footer .footer-brand-link:focus-visible {
-    transform: none;
-}
-
-.footer-logo-box {
-    width: 56px;
-    height: 56px;
-    flex: 0 0 56px;
-    display: grid;
-    place-items: center;
-    padding: 5px;
-    overflow: hidden;
-    border: 0;
-    border-radius: 50%;
-    background: var(--color-white);
-    box-sizing: border-box;
+    color: #ffffff !important;
 }
 
 .footer-logo {
-    display: block;
-    width: 100%;
-    height: 100%;
+    width: 60px;
+    height: 60px;
+
     object-fit: contain;
-    object-position: center;
+    border-radius: 50%;
+    background: #ffffff;
+
+    flex-shrink: 0;
 }
 
-.footer-brand-text h2 {
-    color: var(--text-on-brand);
-    margin: 0;
+.footer-brand-name {
+    color: #ffffff !important;
     font-size: 18px;
-    font-weight: 800;
-    line-height: 1.2;
-    letter-spacing: normal;
-    text-transform: none;
-}
-
-.footer-brand-text span {
-    color: var(--color-accent);
-    font-size: 9px;
-    font-weight: 800;
-    letter-spacing: 1.5px;
-    line-height: 1.2;
-    text-transform: none;
-}
-
-/* Footer Headings */
-.footer-links h3,
-.footer-about h3,
-.footer-contact h3 {
-    color: var(--color-accent);
-    font-size: 17px;
-    margin: 0 0 14px;
     font-weight: 700;
+    white-space: nowrap;
 }
 
-/* Quick Links Main */
-.footer-links {
+.footer-address {
+    margin: 18px 0 0;
+
+    color: #ffffff !important;
+    font-size: 13px;
+    font-weight: 400;
+    line-height: 1.8;
+}
+
+/* =====================================
+   FOOTER COLUMNS
+===================================== */
+
+.footer-column {
     display: flex;
     flex-direction: column;
     align-items: flex-start;
-    padding-left: 36px;
+    justify-content: center;
+
+    min-height: 175px;
 }
 
-/* Quick Links Two Columns */
-.footer-links-columns {
+.footer-column h3 {
+    margin: 0 0 20px;
+
+    color: #ffffff !important;
+    font-size: 17px;
+    font-weight: 700;
+    line-height: 1.4;
+
+    background: none !important;
+    background-image: none !important;
+}
+
+/* =====================================
+   QUICK LINKS
+===================================== */
+
+.footer-links {
     display: grid;
-    grid-template-columns: max-content max-content;
-    column-gap: 34px;
-    align-items: start;
+    grid-template-columns: 1fr 1fr;
+    column-gap: 22px;
 }
 
-.footer-links-column {
+.footer-links div {
     display: flex;
     flex-direction: column;
-    gap: 3px;
+    align-items: flex-start;
+    gap: 12px;
 }
 
-.footer-links a {
-    display: block;
-    width: max-content;
-    max-width: 100%;
-    color: var(--text-on-brand);
-    text-decoration: none;
+.footer-column a,
+.footer-column span {
+    color: #ffffff !important;
     font-size: 13px;
-    line-height: 1.5;
-    padding: 4px 8px;
-    margin: 0 -8px;
-    border-radius: var(--radius-sm);
-    transition: var(--transition-fast);
-}
-
-.footer-links a:hover {
-    color: var(--color-accent);
-}
-
-.footer-links a:focus-visible {
-    color: var(--color-accent);
-    outline: 2px solid var(--text-on-brand);
-    outline-offset: 2px;
-}
-
-/* About Section */
-.footer-about p {
-    color: var(--text-on-brand);
-    font-size: 13px;
+    font-weight: 400;
     line-height: 1.7;
-    margin: 0;
+    text-decoration: none;
 }
 
-/* Contact Us */
-.footer-contact p {
-    display: flex;
-    flex-direction: column;
-    gap: 4px;
-    color: var(--text-on-brand);
+.footer-links a,
+.footer-contact a {
+    transition: opacity 0.2s ease;
+}
+
+.footer-links a:hover,
+.footer-contact a:hover,
+.college-link:hover {
+    opacity: 0.75;
+}
+
+.site-footer .footer-links a:hover {
+    color: #4988C4 !important;
+    -webkit-text-fill-color: #c4e0fa !important;
+    opacity: 1;
+}
+
+/* =====================================
+   ABOUT AITAM
+===================================== */
+
+.footer-about p {
+    max-width: 310px;
+
+    margin: 0 0 13px;
+
+    color: #ffffff !important;
     font-size: 13px;
-    line-height: 1.6;
-    margin: 0 0 12px;
-    overflow-wrap: anywhere;
+    font-weight: 400;
+    line-height: 1.8;
 }
 
-.contact-label {
-    color: var(--color-accent);
+.footer-about .college-link {
+    color: #ffffff !important;
+    font-size: 12px;
+    font-weight: 600;
+}
+
+/* =====================================
+   CONTACT US
+===================================== */
+
+.footer-contact .contact-heading {
+    margin: 0 0 5px;
+
+    color: #ffffff !important;
+    font-size: 13px;
     font-weight: 600;
 }
 
 .footer-contact a {
-    color: var(--text-on-brand);
-    text-decoration: none;
-    transition: var(--transition-fast);
+    margin-bottom: 15px;
+    overflow-wrap: anywhere;
+}
+.site-footer .footer-contact a:hover {
+    color: #4988C4 !important;
+    -webkit-text-fill-color: #c4e0fa !important;
+    opacity: 1;
 }
 
-.footer-contact a:hover {
-    color: var(--color-accent);
-}
 
-.main-footer a:hover {
-    transform: translateY(-2px);
-}
+/* =====================================
+   FOOTER BOTTOM
+===================================== */
 
-/* Bottom Footer */
 .footer-bottom {
-    max-width: 1300px;
-    margin: auto;
+    width: 100%;
+    min-height: 55px;
+
+    padding: 15px 6%;
+
     display: flex;
     align-items: center;
     justify-content: space-between;
-    gap: 12px;
-    flex-wrap: wrap;
-}
 
-.footer-bottom p {
-    color: var(--color-accent);
+    gap: 15px;
+
+    background: #0b2147 !important;
+    background-image: none !important;
+
+    border-top: 1px solid rgba(255, 255, 255, 0.15);
+
+    color: #ffffff !important;
     font-size: 12px;
-    margin: 5px 0;
+    font-weight: 400;
 }
 
-.footer-bottom strong {
-    color: var(--text-on-brand);
+.footer-developed strong {
+    color: #ffffff !important;
+    font-weight: 700;
 }
 
-.footer-developer {
-    position: relative;
-    display: inline-block;
-    margin: 5px 0;
-    color: var(--color-accent);
-    font-size: 12px;
+/* =====================================
+   REMOVE GRADIENTS
+===================================== */
+
+.site-footer,
+.site-footer *,
+.site-footer *::before,
+.site-footer *::after {
+    background-image: none !important;
+    -webkit-text-fill-color: #ffffff !important;
 }
 
-.footer-developer summary {
-    cursor: pointer;
-    list-style: none;
+.site-footer {
+    background-color: #0f2854 !important;
 }
 
-.footer-developer summary::-webkit-details-marker {
-    display: none;
+.site-footer .footer-bottom {
+    background-color: #0b2147 !important;
 }
 
-.footer-developer summary:focus-visible {
-    outline: 2px solid var(--color-accent);
-    outline-offset: 3px;
-    border-radius: var(--radius-sm);
-}
 
-.footer-student-menu {
-    position: absolute;
-    z-index: 5;
-    left: 50%;
-    bottom: calc(100% + 10px);
-    display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 2px 6px;
-    width: max-content;
-    max-width: calc(100vw - 32px);
-    margin: 0;
-    padding: 8px;
-    border: 1px solid var(--border-default);
-    border-radius: var(--radius-md);
-    background: var(--bg-surface);
-    box-shadow: var(--shadow-md);
-    list-style: none;
-    opacity: 0;
-    visibility: hidden;
-    pointer-events: none;
-    transform: translateX(-50%) translateY(6px);
-    transition: opacity 160ms ease, transform 160ms ease, visibility 0s linear 160ms;
-}
+/* =====================================
+   TABLET RESPONSIVE
+===================================== */
 
-.footer-student-menu li {
-    padding: 5px 7px;
-    border-radius: var(--radius-sm);
-    color: var(--text-primary);
-    font-size: 12px;
-    line-height: 1.3;
-    white-space: nowrap;
-}
-
-.footer-developer:hover .footer-student-menu,
-.footer-developer:focus-within .footer-student-menu,
-.footer-developer[open] .footer-student-menu {
-    opacity: 1;
-    visibility: visible;
-    pointer-events: auto;
-    transform: translateX(-50%) translateY(0);
-    transition: opacity 160ms ease, transform 160ms ease, visibility 0s;
-}
-
-/* Tablet Responsive */
-@media (max-width: 1050px) {
+@media (max-width: 1000px) {
 
     .footer-container {
-        grid-template-columns: 1fr 1.3fr;
-        gap: 28px;
+        grid-template-columns: 1fr 1fr;
+        min-height: auto;
+
+        column-gap: 35px;
+        row-gap: 35px;
+
+        padding: 30px 6% 40px;
     }
 
-    .footer-links {
-        padding-left: 0;
+    .footer-column {
+        min-height: 160px;
     }
 
 }
 
-/* Mobile Responsive */
+/* =====================================
+   MOBILE RESPONSIVE
+===================================== */
+
 @media (max-width: 600px) {
 
-    .main-footer {
-        padding: 28px 20px 18px;
+    .site-footer {
+        padding-top: 25px;
     }
 
     .footer-container {
-        grid-template-columns: 1fr;
-        gap: 24px;
+        grid-template-columns: 1fr 1fr;
+
+        padding: 25px 20px 35px;
+
+        column-gap: 16px;
+        row-gap: 30px;
     }
 
-    .footer-brand {
-        justify-content: flex-start;
+    .footer-column {
+        min-height: auto;
     }
 
-    .footer-links-columns {
-        column-gap: 25px;
+    .footer-logo {
+        width: 48px;
+        height: 48px;
     }
 
-    .footer-bottom {
-        flex-direction: column;
-        align-items: center;
-        text-align: center;
-        gap: 8px;
-    }
-
-}
-
-/* Small Mobile */
-@media (max-width: 380px) {
-
-    .footer-links-columns {
-        column-gap: 15px;
-    }
-
-    .footer-links a {
-        font-size: 12px;
-    }
-
-    .footer-brand-text h2 {
+    .footer-brand-name {
         font-size: 15px;
     }
 
-    .footer-brand-text span {
-        font-size: 8px;
+    .footer-address {
+        font-size: 12px;
+    }
+
+    .footer-column h3 {
+        font-size: 15px;
+        margin-bottom: 12px;
+    }
+
+    .footer-column a,
+    .footer-column span,
+    .footer-about p {
+        font-size: 12px;
+    }
+
+    .footer-about .college-link {
+        font-size: 11px;
+    }
+
+    .footer-links {
+        column-gap: 12px;
+    }
+
+    .footer-links div {
+        gap: 8px;
+    }
+
+    .footer-bottom {
+        padding: 14px 15px;
+
+        flex-direction: column;
+        text-align: center;
+        gap: 8px;
+
+        font-size: 11px;
+    }
+
+}
+
+/* =====================================
+   SMALL MOBILE
+===================================== */
+
+@media (max-width: 380px) {
+
+    .footer-container {
+        grid-template-columns: 1fr;
     }
 
 }
 
 </style>
+
+<script src="<?= $footerRoot ?>assets/app.js"></script>
+
+</body>
+</html>

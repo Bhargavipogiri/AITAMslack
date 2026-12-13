@@ -249,20 +249,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             : [];
 
 
-        /*
-         * AI MODERATION
-         */
-
-        $validation = validateCollegeContent(
-            $conn,
-            (int)$currentUserId,
-            'answer',
-            (string)($question['category'] ?? ''),
-            $answerText,
-            (string)$question['question_title'],
-            (string)$question['question_description']
-        );
-
+        /* GROK VALIDATES THE QUESTION AND ANSWER AGAINST ITS CATEGORY KNOWLEDGE BASE */
         $moderation = groqRateLimitAllowed((int)$currentUserId, 'answer')
             ? moderateAnswer(
                 (string)$question['question_title'],
@@ -273,40 +260,34 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             )
             : groqModerationFailure('answer', 'rate_limited');
 
-
-        if (collegeAnswerCanUseRelevanceFallback($validation, $moderation)) {
-            $validation = collegeValidationResult(
-                'answer',
-                'RELEVANT',
-                (string)($question['category'] ?? 'Unknown'),
-                'groq_relevance_fallback',
-                $moderation['model'] ?? null
-            );
-        }
-
-        $answerDecision = collegeAnswerValidationDecision(
-            $validation,
-            $moderation
+        $answerDecision = collegeAnswerKnowledgeBaseDecision(
+            $moderation,
+            (string)($question['category'] ?? '')
         );
 
-        if (($answerDecision['result'] ?? '') === 'REJECT') {
-            $_SESSION['flash']['answer_validation'] = [
-                'result' => 'REJECT',
-                'reason' => $answerDecision['explanation'],
-                'category' => $validation['category'] ?? 'Unknown',
-            ];
+        if (($answerDecision['result'] ?? '') === 'UNAVAILABLE') {
+            error_log(
+                'Answer validation unavailable: ' .
+                ($moderation['api_status'] ?? 'invalid_model_response')
+            );
             header('Location: ' . $buildAnswerUrl(
                 (int)$questionId,
                 $searchQuery,
                 $selectedCategory,
-                $redirectPageExtra
+                array_merge($redirectPageExtra, ['error' => 'validation'])
             ));
             exit();
         }
 
-        $publicationStatus = ($answerDecision['result'] ?? '') === 'ACCEPT'
-            ? 'APPROVED'
-            : 'PENDING';
+        $isAiRejected = ($answerDecision['result'] ?? '') === 'REJECT';
+        $publicationStatus = $isAiRejected ? 'PENDING' : 'APPROVED';
+        $validation = collegeValidationResult(
+            'answer',
+            $isAiRejected ? 'REVIEW_REQUIRED' : 'RELEVANT',
+            (string)($question['category'] ?? 'Unknown'),
+            'groq_knowledge_base',
+            $moderation['model'] ?? null
+        );
 
         /*
          * INSERT ANSWER
@@ -339,6 +320,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
              FROM answers
              WHERE question_id = :question_id
                AND user_id = :user_id
+               AND publication_status = \'APPROVED\'
                AND answer_text = :answer_text
              LIMIT 1
              FOR UPDATE'
@@ -444,7 +426,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $selectedCategory,
             array_merge(
                 $redirectPageExtra,
-                ['success' => $publicationStatus === 'APPROVED' ? 'approved' : 'pending']
+                ['success' => $isAiRejected ? 'review' : 'approved']
             )
         ));
 
@@ -492,6 +474,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 $questions = [];
 $answerQuery = null;
 $answerFetchError = false;
+$answerRepliesAvailable = false;
 
 try {
     $whereClauses = ["q.publication_status = 'APPROVED'"];
@@ -562,6 +545,24 @@ try {
 
     $questions = $stmt->fetchAll(PDO::FETCH_ASSOC);
 
+    $replyTableCheck = $conn->prepare(
+        'SELECT COUNT(*)
+         FROM information_schema.tables
+         WHERE table_schema = DATABASE()
+           AND table_name = :table_name'
+    );
+    $replyTableCheck->execute(['table_name' => 'answer_replies']);
+    $answerRepliesAvailable = (int)$replyTableCheck->fetchColumn() > 0;
+    $replyCountSelect = $answerRepliesAvailable
+        ? "(
+                SELECT COUNT(*)
+                FROM answer_replies ar
+                WHERE ar.answer_id = a.id
+                  AND ar.publication_status = 'APPROVED'
+                  AND ar.deleted_at IS NULL
+            ) AS reply_count,"
+        : '0 AS reply_count,';
+
     /* Fetch approved answers only. */
 
     $answerQuery = $conn->prepare(
@@ -571,6 +572,7 @@ try {
             a.answer_text,
             a.created_at,
             a.publication_status,
+            {$replyCountSelect}
             u.full_name AS author_name,
             u.department AS author_department
          FROM answers a
@@ -959,10 +961,39 @@ body[data-theme="dark"] .question-card {
     font-weight: 700;
 }
 
+.report-cancel-btn,
+.report-submit-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-height: 40px;
+    padding: 9px 16px;
+    border-radius: 8px;
+    font-size: 14px;
+    line-height: 1.2;
+    cursor: pointer;
+    transition: background-color 0.18s ease, border-color 0.18s ease, color 0.18s ease;
+}
+
+.report-dialog-header .report-cancel-btn {
+    width: 36px;
+    height: 36px;
+    min-height: 36px;
+    padding: 0;
+    font-size: 25px;
+    line-height: 1;
+}
+
 .report-cancel-btn {
     border: 1px solid #9FB1C7;
     background: #FFFFFF;
     color: #172033;
+}
+
+.report-cancel-btn:hover {
+    border-color: #70849D;
+    background: #F1F5F9;
+    color: #0F2854;
 }
 
 .report-submit-btn {
@@ -971,9 +1002,58 @@ body[data-theme="dark"] .question-card {
     color: #fff;
 }
 
+.report-submit-btn:not(:disabled):hover {
+    border-color: #163D73;
+    background: #163D73;
+}
+
+.report-cancel-btn:focus-visible,
+.report-submit-btn:focus-visible {
+    outline: 3px solid rgba(73, 136, 196, 0.4);
+    outline-offset: 2px;
+}
+
 .report-submit-btn:disabled {
     opacity: 0.65;
     cursor: wait;
+}
+
+.report-success-view {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 12px;
+    padding: 28px 24px;
+    text-align: center;
+    background: #FFFFFF;
+}
+
+.report-success-view[hidden] {
+    display: none !important;
+}
+
+.report-success-icon {
+    display: grid;
+    width: 52px;
+    height: 52px;
+    place-items: center;
+    border-radius: 50%;
+    background: #E6F5EF;
+    color: #16835D;
+    font-size: 25px;
+}
+
+.report-success-view h3 {
+    margin: 0;
+    color: #0F2854;
+    font-size: 19px;
+    font-weight: 800;
+}
+
+.report-success-view p {
+    margin: 0 0 4px;
+    color: #52657B;
+    line-height: 1.5;
 }
 
 @media (max-width: 600px) {
@@ -1406,7 +1486,7 @@ body[data-theme="dark"] .page-btn.active {
                 Validation: <?= e($validationNoticeResult) ?>
                 · <?= e((string)($answerValidationNotice['category'] ?? 'Unknown')) ?>
             </strong>
-            <?= e((string)($answerValidationNotice['reason'] ?? 'Moderator review is required.')) ?>
+            <?= e((string)($answerValidationNotice['reason'] ?? 'The answer could not be validated.')) ?>
         </div>
     <?php endif; ?>
 
@@ -1421,6 +1501,10 @@ body[data-theme="dark"] .page-btn.active {
             if ($_GET['error'] === 'database') {
 
                 echo 'Unable to save your answer. Please try again.';
+
+            } elseif ($_GET['error'] === 'validation') {
+
+                echo 'AI validation is temporarily unavailable. Your answer was not submitted; please try again.';
 
             } elseif ($_GET['error'] === 'duplicate') {
 
@@ -1538,7 +1622,7 @@ body[data-theme="dark"] .page-btn.active {
                         data-report-id="<?= e((string)$question['id']) ?>"
                     >
                         <i class="bi bi-flag" aria-hidden="true"></i>
-                        Report
+                        Report Question
                     </button>
                 </div>
 
@@ -1670,20 +1754,7 @@ body[data-theme="dark"] .page-btn.active {
 
                                 </div>
 
-                                <div class="answer-actions">
-                                    <button
-                                        type="button"
-                                        class="reply-toggle"
-                                        data-action="toggle-replies"
-                                        aria-expanded="false"
-                                        aria-controls="reply-thread-<?= e($answer['id']) ?>"
-                                    >
-                                        Reply
-                                        <span
-                                            class="reply-count"
-                                            data-reply-count
-                                        ><?= e($answer['reply_count']) ?></span>
-                                    </button>
+                                <div class="content-actions answer-content-actions">
                                     <button
                                         type="button"
                                         class="report-content-btn"
@@ -1691,23 +1762,41 @@ body[data-theme="dark"] .page-btn.active {
                                         data-report-id="<?= e((string)$answer['id']) ?>"
                                     >
                                         <i class="bi bi-flag" aria-hidden="true"></i>
-                                        Report
+                                        Report Answer
                                     </button>
                                 </div>
 
-                                <div
-                                    id="reply-thread-<?= e($answer['id']) ?>"
-                                    class="reply-thread"
-                                    data-reply-thread
-                                    hidden
-                                >
+                                <?php if ($answerRepliesAvailable): ?>
+                                    <div class="answer-actions">
+                                        <button
+                                            type="button"
+                                            class="reply-toggle"
+                                            data-action="toggle-replies"
+                                            aria-expanded="false"
+                                            aria-controls="reply-thread-<?= e($answer['id']) ?>"
+                                        >
+                                            Reply
+                                            <span
+                                                class="reply-count"
+                                                data-reply-count
+                                            ><?= e($answer['reply_count']) ?></span>
+                                        </button>
+                                    </div>
+
+                                    <div
+                                        id="reply-thread-<?= e($answer['id']) ?>"
+                                        class="reply-thread"
+                                        data-reply-thread
+                                        hidden
+                                    >
                                     <div
                                         class="reply-loading"
                                         data-reply-loading
                                         hidden
                                     >
                                         Loading replies...
-                                    </div>
+                                        </div>
+                                    <?php endif; ?>
 
                                     <div
                                         class="reply-list"
@@ -1739,6 +1828,11 @@ body[data-theme="dark"] .page-btn.active {
                                                 name="answer_id"
                                                 value="<?= e($answer['id']) ?>"
                                             >
+                                            <input
+                                                type="hidden"
+                                                name="submission_token"
+                                                value="<?= e(bin2hex(random_bytes(32))) ?>"
+                                            >
                                             <label for="reply-content-<?= e($answer['id']) ?>">
                                                 Add a reply
                                             </label>
@@ -1768,7 +1862,7 @@ body[data-theme="dark"] .page-btn.active {
                     <?php else: ?>
 
                         <p class="answer-meta">
-                            No answers yet
+                            No answers yet. Be the first to answer!
                         </p>
 
                     <?php endif; ?>
@@ -1949,8 +2043,8 @@ body[data-theme="dark"] .page-btn.active {
     <div class="report-dialog">
         <div class="report-dialog-header">
             <h2 id="contentReportTitle">Report content</h2>
-            <button type="button" class="report-cancel-btn" data-report-close aria-label="Close report form">
-                <i class="bi bi-x-lg" aria-hidden="true"></i>
+            <button type="button" class="report-cancel-btn" data-report-close aria-label="Close report dialog">
+                <span aria-hidden="true">&times;</span>
             </button>
         </div>
         <form id="contentReportForm">
@@ -1982,6 +2076,16 @@ body[data-theme="dark"] .page-btn.active {
                 <button type="submit" class="report-submit-btn" id="reportSubmit">Submit Report</button>
             </div>
         </form>
+        <div class="report-success-view" id="reportSuccessView" role="status" aria-live="polite" hidden>
+            <span class="report-success-icon" aria-hidden="true">
+                <svg viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="currentColor" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round">
+                    <path d="m5 12 4 4L19 6"></path>
+                </svg>
+            </span>
+            <h3>Report submitted</h3>
+            <p id="reportSuccessMessage"></p>
+            <button type="button" class="report-submit-btn" id="reportSuccessDone" data-report-close>Done</button>
+        </div>
     </div>
 </div>
 
@@ -2008,20 +2112,31 @@ body[data-theme="dark"] .page-btn.active {
     const reportForm = document.getElementById('contentReportForm');
     const reportFeedback = document.getElementById('reportFeedback');
     const reportSubmit = document.getElementById('reportSubmit');
+    const reportSuccessView = document.getElementById('reportSuccessView');
+    const reportSuccessMessage = document.getElementById('reportSuccessMessage');
+    const reportTitle = document.getElementById('contentReportTitle');
 
     function closeReportModal() {
         reportModal.classList.remove('is-open');
         reportForm.reset();
+        reportForm.hidden = false;
+        reportSuccessView.hidden = true;
+        reportTitle.textContent = 'Report content';
         reportFeedback.hidden = true;
         reportFeedback.textContent = '';
     }
 
     document.querySelectorAll('[data-report-content]').forEach((button) => {
         button.addEventListener('click', () => {
+            const contentType = button.dataset.reportContent;
             document.getElementById('reportContentType').value =
-                button.dataset.reportContent;
+                contentType;
             document.getElementById('reportContentId').value =
                 button.dataset.reportId;
+            reportForm.hidden = false;
+            reportSuccessView.hidden = true;
+            reportTitle.textContent =
+                contentType === 'answer' ? 'Report Answer' : 'Report Question';
             reportFeedback.hidden = true;
             reportModal.classList.add('is-open');
             document.getElementById('reportReason').focus();
@@ -2059,8 +2174,11 @@ body[data-theme="dark"] .page-btn.active {
             if (!response.ok || !payload.ok) {
                 throw new Error(payload.error || 'Unable to submit the report.');
             }
-            closeReportModal();
-            alert(payload.message);
+            reportSuccessMessage.textContent = payload.message;
+            reportForm.hidden = true;
+            reportTitle.textContent = 'Report submitted';
+            reportSuccessView.hidden = false;
+            document.getElementById('reportSuccessDone').focus();
         } catch (error) {
             reportFeedback.textContent = error.message;
             reportFeedback.hidden = false;

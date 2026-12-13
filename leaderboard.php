@@ -1,3 +1,4 @@
+
 <?php
 
 require_once __DIR__ . '/includes/bootstrap.php';
@@ -69,12 +70,15 @@ try {
 
 /* Build dynamic department filter options from active members */
 $departments = [];
+
 foreach ($students as $studentRow) {
     $dept = trim((string)($studentRow['department'] ?? ''));
+
     if ($dept !== '' && !in_array($dept, $departments, true)) {
         $departments[] = $dept;
     }
 }
+
 sort($departments, SORT_NATURAL | SORT_FLAG_CASE);
 
 /* Top three students */
@@ -84,16 +88,17 @@ $totalStudents = count($students);
 $totalQuestions = array_sum(array_column($students, 'questions_asked'));
 $totalAnswers = array_sum(array_column($students, 'answers_given'));
 
+/* Numeric ranking instead of medal emojis */
 function getRank(int $rank): string
 {
-    if ($rank === 1) return '🥇';
-    if ($rank === 2) return '🥈';
-    if ($rank === 3) return '🥉';
     return (string)$rank;
 }
+
 ?>
+
 <!DOCTYPE html>
 <html lang="en">
+
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
@@ -196,64 +201,188 @@ function getRank(int $rank): string
             color: var(--color-blue-600, #2563eb);
         }
 
+        /* =====================================
+           TOP THREE STUDENTS - UPDATED UI
+        ===================================== */
+
         .podium-container {
             display: grid;
             grid-template-columns: repeat(3, 1fr);
-            gap: 18px;
-            margin-bottom: 32px;
+            gap: 22px;
+            margin: 45px auto 35px;
             align-items: end;
+            max-width: 1050px;
         }
 
         .podium-card {
+            position: relative;
+            min-height: 345px;
+            padding: 45px 20px 25px;
+
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+
             background: var(--lb-card);
-            border: 1px solid var(--lb-border);
-            border-radius: 14px;
-            padding: 25px 15px;
+            border: 1px solid #dce3ed;
+            border-radius: 28px;
             text-align: center;
-            box-shadow: 0 4px 15px rgba(0, 0, 0, 0.04);
+
+            box-shadow: 0 10px 25px rgba(20, 40, 70, 0.06);
+            transition: all 0.3s ease;
         }
+
+        .podium-card:hover {
+            transform: translateY(-5px);
+            box-shadow: 0 15px 30px rgba(20, 40, 70, 0.12);
+        }
+
+        /* First Place */
 
         .podium-card.first {
-            border: 2px solid #eab308;
-            padding-top: 32px;
-            padding-bottom: 32px;
+            min-height: 385px;
+            background: #fffef3;
+            border: 2px solid #ead36b;
+            box-shadow: 0 12px 25px rgba(218, 184, 55, 0.18);
         }
+
+        /* Second Place */
+
+        .podium-card.second {
+            border: 1px solid #d8e0e9;
+        }
+
+        /* Third Place */
+
+        .podium-card.third {
+            border: 1px solid #ead9c3;
+        }
+
+        /* Numeric Rank */
 
         .podium-medal {
-            font-size: 35px;
-            margin-bottom: 10px;
+            position: absolute;
+            top: -23px;
+            left: 50%;
+            transform: translateX(-50%);
+
+            width: 48px;
+            height: 48px;
+
+            display: flex;
+            align-items: center;
+            justify-content: center;
+
+            border-radius: 50%;
+            background: #9aa9ba;
+            color: #ffffff;
+
+            border: 4px solid var(--lb-card);
+            box-shadow: 0 4px 10px rgba(0, 0, 0, 0.12);
+
+            font-size: 19px;
+            font-weight: 800;
         }
 
+        .podium-card.first .podium-medal {
+            width: 58px;
+            height: 58px;
+            top: -28px;
+            background: #f1cd45;
+            color: #765400;
+            border-color: #fff7d2;
+            font-size: 23px;
+        }
+
+        .podium-card.third .podium-medal {
+            background: #d5a36d;
+        }
+
+        /* Student Avatar */
+
         .podium-avatar {
-            width: 64px;
-            height: 64px;
-            border-radius: 50%;
-            object-fit: cover;
-            border: 3px solid var(--lb-border);
-            margin: 0 auto 10px;
+            width: 68px;
+            height: 68px;
+            margin: 5px auto 13px;
             display: block;
+            object-fit: cover;
+            border-radius: 50%;
+            border: 3px solid #e2e8f0;
         }
 
         .podium-card.first .podium-avatar {
-            border-color: #eab308;
+            width: 76px;
+            height: 76px;
+            border-color: #e8cd61;
         }
+
+        /* Position Label */
+
+        .podium-position {
+            margin: 0 0 10px !important;
+            color: #929292 !important;
+            font-size: 11px !important;
+            font-weight: 800;
+            letter-spacing: 1px;
+            text-transform: uppercase;
+        }
+
+        /* Student Name */
 
         .podium-card h3 {
-            margin: 8px 0;
-            font-size: 18px;
+            width: 100%;
+            margin: 0 0 10px;
+            overflow: hidden;
             color: var(--lb-heading);
+            font-size: 19px;
+            font-weight: 800;
+            text-overflow: ellipsis;
+            white-space: nowrap;
         }
 
-        .podium-card p {
-            margin: 5px 0;
-            color: var(--lb-muted);
-            font-size: 14px;
+        /* Department Label */
+
+        .podium-department {
+            padding: 7px 14px;
+            margin: 0 0 13px !important;
+            border: 1px solid #e5e7eb;
+            border-radius: 20px;
+            background: #ffffff;
+            color: #555555 !important;
+            font-size: 11px !important;
+            font-weight: 600;
         }
+
+        /* Divider */
+
+        .podium-divider {
+            width: 72%;
+            height: 1px;
+            margin: 10px 0 17px;
+            background: #e5e7eb;
+        }
+
+        /* Points */
 
         .points {
             color: var(--color-blue-600, #2563eb) !important;
-            font-weight: 700;
-            margin-top: 8px !important;
+            font-weight: 900;
+            margin: 0 !important;
+            font-size: 36px !important;
+        }
+
+        .podium-card.first .points {
+            color: #bd870b !important;
+            font-size: 42px !important;
+        }
+
+        .podium-points-label {
+            margin: 5px 0 0 !important;
+            color: #999999 !important;
+            font-size: 10px !important;
+            font-weight: 800;
+            letter-spacing: 1px;
         }
 
         /* =====================================
@@ -397,6 +526,8 @@ function getRank(int $rank): string
             color: var(--lb-muted);
         }
 
+        /* RESPONSIVE */
+
         @media (max-width: 768px) {
             .leaderboard-toolbar {
                 grid-template-columns: 1fr 1fr;
@@ -413,8 +544,20 @@ function getRank(int $rank): string
             .leaderboard-heading h1 {
                 font-size: 25px;
             }
+
+            .podium-container {
+                gap: 30px;
+                max-width: 420px;
+            }
+
+            .podium-card,
+            .podium-card.first {
+                min-height: 320px;
+            }
         }
+
     </style>
+
 </head>
 
 <body>
@@ -424,7 +567,7 @@ function getRank(int $rank): string
 <main class="leaderboard-container">
 
     <div class="leaderboard-heading">
-        <h1>🏆 Student Leaderboard</h1>
+        <h1> Student Leaderboard</h1>
         <p>Recognizing students who actively participate in AITAM Slack.</p>
     </div>
 
@@ -435,7 +578,9 @@ function getRank(int $rank): string
     <?php endif; ?>
 
     <!-- Statistics -->
+
     <section class="stats-container">
+
         <div class="stat-card">
             <h3>Total Members</h3>
             <p><?= e((string)$totalStudents) ?></p>
@@ -450,11 +595,16 @@ function getRank(int $rank): string
             <h3>Total Answers</h3>
             <p><?= e((string)$totalAnswers) ?></p>
         </div>
+
     </section>
 
-    <!-- Top Three Students -->
+
+    <!-- Top Three Students - Updated UI -->
+
     <?php if (!empty($topThree)): ?>
+
         <section class="podium-container">
+
             <?php
             $podiumOrder = [];
 
@@ -470,10 +620,16 @@ function getRank(int $rank): string
             ?>
 
             <?php foreach ($podiumOrder as [$rank, $student]): ?>
-                <div class="podium-card <?= $rank === 1 ? 'first' : '' ?>">
+
+                <div class="podium-card <?= $rank === 1 ? 'first' : ($rank === 2 ? 'second' : 'third') ?>">
+
+                    <!-- Numeric Rank -->
+
                     <div class="podium-medal">
                         <?= e(getRank($rank)) ?>
                     </div>
+
+                    <!-- Student Avatar -->
 
                     <img
                         class="podium-avatar"
@@ -481,22 +637,49 @@ function getRank(int $rank): string
                         alt="<?= e((string)$student['name']) ?>"
                     >
 
-                    <h3><?= e((string)$student['name']) ?></h3>
+                    <!-- Position -->
 
-                    <p><?= e((string)($student['department'] ?? 'N/A')) ?></p>
+                    <p class="podium-position">
+                        <?= $rank === 1 ? 'Champion' : ($rank === 2 ? 'Runner Up' : 'Third Place') ?>
+                    </p>
 
-                    <p>Questions: <?= e((string)$student['questions_asked']) ?></p>
+                    <!-- Student Name -->
 
-                    <p>Answers: <?= e((string)$student['answers_given']) ?></p>
+                    <h3 title="<?= e((string)$student['name']) ?>">
+                        <?= e((string)$student['name']) ?>
+                    </h3>
 
-                    <p class="points"><?= e((string)$student['total_points']) ?> Points</p>
+                    <!-- Department -->
+
+                    <p class="podium-department">
+                        <?= e((string)($student['department'] ?? 'N/A')) ?>
+                    </p>
+
+                    <div class="podium-divider"></div>
+
+                    <!-- Points -->
+
+                    <p class="points">
+                        <?= e((string)$student['total_points']) ?>
+                    </p>
+
+                    <p class="podium-points-label">
+                        POINTS
+                    </p>
+
                 </div>
+
             <?php endforeach; ?>
+
         </section>
+
     <?php endif; ?>
 
+
     <!-- Search & Department Filter -->
+
     <div class="leaderboard-toolbar" role="search">
+
         <input
             type="search"
             id="leaderboard-search"
@@ -505,10 +688,17 @@ function getRank(int $rank): string
         >
 
         <select id="leaderboard-department" aria-label="Filter by department">
+
             <option value="">All Departments</option>
+
             <?php foreach ($departments as $dept): ?>
-                <option value="<?= e($dept) ?>"><?= e($dept) ?></option>
+
+                <option value="<?= e($dept) ?>">
+                    <?= e($dept) ?>
+                </option>
+
             <?php endforeach; ?>
+
         </select>
 
         <button
@@ -517,31 +707,46 @@ function getRank(int $rank): string
             id="leaderboard-clear"
             hidden
         >Clear</button>
+
     </div>
 
+
     <p class="leaderboard-result-count" id="leaderboard-result-count">
-        Showing <?= e((string)$totalStudents) ?> <?= $totalStudents === 1 ? 'member' : 'members' ?>
+
+        Showing <?= e((string)$totalStudents) ?>
+
+        <?= $totalStudents === 1 ? 'member' : 'members' ?>
+
     </p>
 
+
     <!-- Dynamic Leaderboard Table -->
+
     <section class="table-wrapper">
+
         <table class="leaderboard-table">
+
             <thead>
+
                 <tr>
                     <th>Rank</th>
                     <th>Student</th>
                     <th>Department</th>
-                    <th>Year</th>
+                    <!-- <th>Year</th> -->
                     <th>Questions Asked</th>
                     <th>Answers Given</th>
                     <th>Points</th>
                     <th>Achievement</th>
                 </tr>
+
             </thead>
 
             <tbody id="leaderboard-tbody">
+
                 <?php if (!empty($students)): ?>
+
                     <?php foreach ($students as $index => $student): ?>
+
                         <?php
                         $rank = $index + 1;
 
@@ -564,12 +769,15 @@ function getRank(int $rank): string
                             data-name="<?= e(strtolower($studentName)) ?>"
                             data-department="<?= e(strtolower($studentDept)) ?>"
                         >
+
                             <td class="rank">
                                 <?= e(getRank($rank)) ?>
                             </td>
 
                             <td>
+
                                 <div class="student-info">
+
                                     <img
                                         src="<?= user_avatar_url($student['profile_image'] ?? null) ?>"
                                         alt="<?= e($studentName) ?>"
@@ -578,88 +786,153 @@ function getRank(int $rank): string
                                     <span class="student-name">
                                         <?= e($studentName) ?>
                                     </span>
+
                                 </div>
-                            </td>
 
-                            <td><?= e($studentDept !== '' ? $studentDept : 'N/A') ?></td>
-
-                            <td><?= e((string)($student['year'] ?? 'N/A')) ?></td>
-
-                            <td><?= e((string)$student['questions_asked']) ?></td>
-
-                            <td><?= e((string)$student['answers_given']) ?></td>
-
-                            <td>
-                                <strong><?= e((string)$student['total_points']) ?></strong>
                             </td>
 
                             <td>
+                                <?= e($studentDept !== '' ? $studentDept : 'N/A') ?>
+                            </td>
+
+                            <!-- <td><?= e((string)($student['year'] ?? 'N/A')) ?></td> -->
+
+                            <td>
+                                <?= e((string)$student['questions_asked']) ?>
+                            </td>
+
+                            <td>
+                                <?= e((string)$student['answers_given']) ?>
+                            </td>
+
+                            <td>
+                                <strong>
+                                    <?= e((string)$student['total_points']) ?>
+                                </strong>
+                            </td>
+
+                            <td>
+
                                 <span class="achievement">
                                     <?= e($achievement) ?>
                                 </span>
+
                             </td>
+
                         </tr>
+
                     <?php endforeach; ?>
 
+
                     <tr id="leaderboard-no-matches" hidden>
+
                         <td colspan="8" class="empty-message">
                             No matching members found. Try a different name or department.
                         </td>
+
                     </tr>
+
                 <?php else: ?>
+
                     <tr>
+
                         <td colspan="8" class="empty-message">
                             No student records found.
                         </td>
+
                     </tr>
+
                 <?php endif; ?>
+
             </tbody>
+
         </table>
+
     </section>
 
 </main>
 
+
 <?php include __DIR__ . '/footer.php'; ?>
 
+
 <script>
+
     const searchInput = document.getElementById('leaderboard-search');
+
     const deptSelect = document.getElementById('leaderboard-department');
+
     const clearBtn = document.getElementById('leaderboard-clear');
+
     const resultCount = document.getElementById('leaderboard-result-count');
-    const rows = Array.from(document.querySelectorAll('.leaderboard-row'));
+
+    const rows = Array.from(
+        document.querySelectorAll('.leaderboard-row')
+    );
+
     const noMatchesRow = document.getElementById('leaderboard-no-matches');
 
+
     function filterLeaderboard() {
+
         const query = searchInput.value.trim().toLowerCase();
+
         const dept = deptSelect.value.trim().toLowerCase();
+
         let visible = 0;
 
+
         rows.forEach((row) => {
-            const matchesName = query === '' || (row.dataset.name || '').includes(query);
-            const matchesDept = dept === '' || (row.dataset.department || '') === dept;
+
+            const matchesName =
+                query === '' ||
+                (row.dataset.name || '').includes(query);
+
+            const matchesDept =
+                dept === '' ||
+                (row.dataset.department || '') === dept;
+
             const show = matchesName && matchesDept;
 
             row.hidden = !show;
+
             if (show) {
                 visible += 1;
             }
+
         });
+
 
         if (noMatchesRow) {
             noMatchesRow.hidden = visible > 0 || rows.length === 0;
         }
 
-        resultCount.textContent = `Showing ${visible} ${visible === 1 ? 'member' : 'members'}`;
+
+        resultCount.textContent =
+            `Showing ${visible} ${visible === 1 ? 'member' : 'members'}`;
+
         clearBtn.hidden = query === '' && dept === '';
+
     }
+
+
     searchInput.addEventListener('input', filterLeaderboard);
+
     deptSelect.addEventListener('change', filterLeaderboard);
+
+
     clearBtn.addEventListener('click', () => {
+
         searchInput.value = '';
+
         deptSelect.value = '';
+
         filterLeaderboard();
+
         searchInput.focus();
+
     });
+
 </script>
 
 </body>

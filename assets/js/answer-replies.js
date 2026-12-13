@@ -117,6 +117,38 @@
         return input ? input.value : '';
     }
 
+    function createSubmissionToken() {
+        if (
+            !window.crypto
+            || typeof window.crypto.getRandomValues !== 'function'
+        ) {
+            throw new Error('Secure reply submission is unavailable in this browser.');
+        }
+
+        const bytes = new Uint8Array(32);
+        window.crypto.getRandomValues(bytes);
+
+        return Array.from(bytes, function (byte) {
+            return byte.toString(16).padStart(2, '0');
+        }).join('');
+    }
+
+    function updateSubmissionToken(answerItem, token) {
+        if (typeof token !== 'string' || !/^[a-f0-9]{64}$/i.test(token)) {
+            return;
+        }
+
+        answerItem.querySelectorAll(
+            '[data-reply-form], [data-reply-nested-form]'
+        ).forEach(function (form) {
+            const input = form.querySelector('input[name="submission_token"]');
+            if (input) {
+                input.value = token;
+                input.defaultValue = token;
+            }
+        });
+    }
+
     function buildTree(replies) {
         const roots = [];
         const map = new Map();
@@ -373,6 +405,16 @@
         answer.name = 'answer_id';
         answer.value = answerItem.dataset.answerId;
 
+        const submission = createElement('input');
+        submission.type = 'hidden';
+        submission.name = 'submission_token';
+        try {
+            submission.value = createSubmissionToken();
+        } catch (error) {
+            setFeedback(answerItem, error.message, 'error');
+            return null;
+        }
+
         const parent = createElement('input');
         parent.type = 'hidden';
         parent.name = 'parent_id';
@@ -396,6 +438,7 @@
             csrf,
             action,
             answer,
+            submission,
             parent,
             textarea,
             submit,
@@ -472,23 +515,50 @@
     }
 
     function submitReplyForm(form, answerItem) {
-        if (form.dataset.submitting === 'true') {
+        if (
+            form.dataset.submitting === 'true'
+            || answerItem.dataset.replySubmitting === 'true'
+        ) {
             return;
         }
-
-        form.dataset.submitting = 'true';
-        const buttons = form.querySelectorAll('button');
-        buttons.forEach(function (button) {
-            button.disabled = true;
-        });
 
         const formData = new FormData(form);
         const action = formData.get('action');
         const answerId = answerItem.dataset.answerId;
         const state = getState(answerId);
+        const controls = Array.from(
+            form.querySelectorAll('button, textarea, input:not([type="hidden"])')
+        );
+        const controlStates = controls.map(function (control) {
+            return {
+                control: control,
+                disabled: control.disabled,
+            };
+        });
+        const submitButtons = controls.filter(function (control) {
+            return control.matches('button[type="submit"]');
+        });
+        const originalButtonLabels = submitButtons.map(function (button) {
+            return button.textContent;
+        });
+
+        form.dataset.submitting = 'true';
+        answerItem.dataset.replySubmitting = 'true';
+        form.setAttribute('aria-busy', 'true');
+        controls.forEach(function (control) {
+            control.disabled = true;
+        });
+        submitButtons.forEach(function (button) {
+            button.textContent = 'Validating and submitting...';
+        });
+        setFeedback(answerItem, 'Validating and submitting...');
 
         requestReplies(formData).then(function (payload) {
             const reply = payload.reply;
+
+            if (action === 'create' && (!reply || payload.status !== 'APPROVED')) {
+                throw new Error('The server did not confirm that your reply was saved.');
+            }
 
             if (payload.status === 'APPROVED' && reply) {
                 state.replies.set(String(reply.id), reply);
@@ -502,17 +572,30 @@
 
             if (action === 'create') {
                 form.reset();
+                updateSubmissionToken(
+                    answerItem,
+                    payload.next_submission_token
+                );
             }
 
             if (form.dataset.replyNestedForm === 'true') {
                 form.remove();
             }
         }).catch(function (error) {
-            setFeedback(answerItem, error.message, 'error');
+            const message = error instanceof TypeError
+                || error.message === 'The server returned an invalid response.'
+                ? 'Reply validation is temporarily unavailable. Please try again shortly.'
+                : error.message;
+            setFeedback(answerItem, message, 'error');
         }).finally(function () {
             delete form.dataset.submitting;
-            buttons.forEach(function (button) {
-                button.disabled = false;
+            delete answerItem.dataset.replySubmitting;
+            form.removeAttribute('aria-busy');
+            controlStates.forEach(function (state) {
+                state.control.disabled = state.disabled;
+            });
+            submitButtons.forEach(function (button, index) {
+                button.textContent = originalButtonLabels[index];
             });
         });
     }

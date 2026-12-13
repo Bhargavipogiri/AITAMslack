@@ -76,7 +76,7 @@ try {
             exit;
         }
 
-        if (($admin['status'] ?? 'active') !== 'active') {
+        if (($admin['status'] ?? null) !== 'active') {
             $_SESSION['login_error'] = 'Your administrator account is blocked.';
             header('Location: ../login.php');
             exit;
@@ -125,7 +125,7 @@ try {
         exit;
     }
 
-    if (($user['status'] ?? 'active') !== 'active') {
+    if (($user['status'] ?? null) !== 'active') {
         $_SESSION['login_error'] = 'Your account has been suspended. Contact the administrator.';
         header('Location: ../login.php');
         exit;

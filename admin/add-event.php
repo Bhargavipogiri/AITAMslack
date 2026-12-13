@@ -223,6 +223,32 @@ if ($_SERVER["REQUEST_METHOD"] === "POST") {
                 $old["is_featured"]
             ]);
 
+            $eventId = (int)$pdo->lastInsertId();
+            $activity = $pdo->prepare("
+                INSERT INTO admin_activity_logs
+                    (admin_id, module, action_type, target_id, description, old_values, new_values, ip_address)
+                VALUES
+                    (:admin_id, :module, :action_type, :target_id, :description, :old_values, :new_values, :ip_address)
+            ");
+            $activity->execute([
+                ":admin_id" => (int)$_SESSION["admin_id"],
+                ":module" => "events",
+                ":action_type" => "created",
+                ":target_id" => $eventId,
+                ":description" => "Administrator created an event: " . $old["event_title"],
+                ":old_values" => null,
+                ":new_values" => json_encode(
+                    [
+                        "event_title" => $old["event_title"],
+                        "category" => $old["category"],
+                        "venue" => $old["venue"],
+                        "is_featured" => (bool)$old["is_featured"]
+                    ],
+                    JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE
+                ),
+                ":ip_address" => $_SERVER["REMOTE_ADDR"] ?? null
+            ]);
+
             $pdo->commit();
 
             header("Location: events.php?success=added");

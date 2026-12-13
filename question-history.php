@@ -216,13 +216,6 @@ try {
     $whereClauses = ["q.publication_status = 'APPROVED'"];
     $queryParams = [];
 
-    if ($currentUserId !== false && $currentUserId !== null) {
-        $whereClauses = [
-            "(q.publication_status = 'APPROVED' OR q.user_id = :current_user_id)"
-        ];
-        $queryParams['current_user_id'] = $currentUserId;
-    }
-
     if ($searchTerm !== '') {
         $whereClauses[] = '(q.question_title LIKE :search_title OR q.question_description LIKE :search_description)';
         $searchPattern = '%' . $searchTerm . '%';
@@ -778,10 +771,39 @@ body[data-theme="dark"] .question-card {
     font-weight: 700;
 }
 
+.report-cancel-btn,
+.report-submit-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-height: 40px;
+    padding: 9px 16px;
+    border-radius: 8px;
+    font-size: 14px;
+    line-height: 1.2;
+    cursor: pointer;
+    transition: background-color 0.18s ease, border-color 0.18s ease, color 0.18s ease;
+}
+
+.report-dialog-header .report-cancel-btn {
+    width: 36px;
+    height: 36px;
+    min-height: 36px;
+    padding: 0;
+    font-size: 25px;
+    line-height: 1;
+}
+
 .report-cancel-btn {
     border: 1px solid #9FB1C7;
     background: #FFFFFF;
     color: #172033;
+}
+
+.report-cancel-btn:hover {
+    border-color: #70849D;
+    background: #F1F5F9;
+    color: #0F2854;
 }
 
 .report-submit-btn {
@@ -790,9 +812,58 @@ body[data-theme="dark"] .question-card {
     color: #fff;
 }
 
+.report-submit-btn:not(:disabled):hover {
+    border-color: #163D73;
+    background: #163D73;
+}
+
+.report-cancel-btn:focus-visible,
+.report-submit-btn:focus-visible {
+    outline: 3px solid rgba(73, 136, 196, 0.4);
+    outline-offset: 2px;
+}
+
 .report-submit-btn:disabled {
     opacity: 0.65;
     cursor: wait;
+}
+
+.report-success-view {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 12px;
+    padding: 28px 24px;
+    text-align: center;
+    background: #FFFFFF;
+}
+
+.report-success-view[hidden] {
+    display: none !important;
+}
+
+.report-success-icon {
+    display: grid;
+    width: 52px;
+    height: 52px;
+    place-items: center;
+    border-radius: 50%;
+    background: #E6F5EF;
+    color: #16835D;
+    font-size: 25px;
+}
+
+.report-success-view h3 {
+    margin: 0;
+    color: #0F2854;
+    font-size: 19px;
+    font-weight: 800;
+}
+
+.report-success-view p {
+    margin: 0 0 4px;
+    color: #52657B;
+    line-height: 1.5;
 }
 
 @media (max-width: 600px) {
@@ -1327,8 +1398,8 @@ body[data-theme="dark"] .page-btn.active {
     <div class="report-dialog">
         <div class="report-dialog-header">
             <h2 id="contentReportTitle">Report Question</h2>
-            <button type="button" class="report-cancel-btn" data-report-close aria-label="Close report form">
-                <i class="bi bi-x-lg" aria-hidden="true"></i>
+            <button type="button" class="report-cancel-btn" data-report-close aria-label="Close report dialog">
+                <span aria-hidden="true">&times;</span>
             </button>
         </div>
         <form id="contentReportForm">
@@ -1366,6 +1437,16 @@ body[data-theme="dark"] .page-btn.active {
                 <button type="submit" class="report-submit-btn" id="reportSubmit">Submit Report</button>
             </div>
         </form>
+        <div class="report-success-view" id="reportSuccessView" role="status" aria-live="polite" hidden>
+            <span class="report-success-icon" aria-hidden="true">
+                <svg viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="currentColor" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round">
+                    <path d="m5 12 4 4L19 6"></path>
+                </svg>
+            </span>
+            <h3>Report submitted</h3>
+            <p id="reportSuccessMessage"></p>
+            <button type="button" class="report-submit-btn" id="reportSuccessDone" data-report-close>Done</button>
+        </div>
     </div>
 </div>
 <?php endif; ?>
@@ -1378,10 +1459,16 @@ body[data-theme="dark"] .page-btn.active {
     const reportForm = document.getElementById('contentReportForm');
     const reportFeedback = document.getElementById('reportFeedback');
     const reportSubmit = document.getElementById('reportSubmit');
+    const reportSuccessView = document.getElementById('reportSuccessView');
+    const reportSuccessMessage = document.getElementById('reportSuccessMessage');
+    const reportTitle = document.getElementById('contentReportTitle');
 
     function closeReportModal() {
         reportModal.classList.remove('is-open');
         reportForm.reset();
+        reportForm.hidden = false;
+        reportSuccessView.hidden = true;
+        reportTitle.textContent = 'Report Question';
         otherReasonGroup.hidden = true;
         otherExplanation.hidden = true;
         otherExplanation.required = false;
@@ -1393,6 +1480,9 @@ body[data-theme="dark"] .page-btn.active {
         button.addEventListener('click', () => {
             document.getElementById('reportContentType').value = 'question';
             document.getElementById('reportContentId').value = button.dataset.reportId;
+            reportForm.hidden = false;
+            reportSuccessView.hidden = true;
+            reportTitle.textContent = 'Report Question';
             reportFeedback.hidden = true;
             reportModal.classList.add('is-open');
             document.getElementById('reportReason').focus();
@@ -1454,8 +1544,11 @@ body[data-theme="dark"] .page-btn.active {
             if (!response.ok || !payload.ok) {
                 throw new Error(payload.error || 'Unable to submit the report.');
             }
-            closeReportModal();
-            alert(payload.message);
+            reportSuccessMessage.textContent = payload.message;
+            reportForm.hidden = true;
+            reportTitle.textContent = 'Report submitted';
+            reportSuccessView.hidden = false;
+            document.getElementById('reportSuccessDone').focus();
         } catch (error) {
             reportFeedback.textContent = error.message;
             reportFeedback.hidden = false;

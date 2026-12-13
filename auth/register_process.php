@@ -1,7 +1,7 @@
 <?php
 // auth/register_process.php
-session_start();
-require_once '../config/db.php';
+require_once __DIR__ . '/../includes/bootstrap.php';
+require_once __DIR__ . '/../config/db.php';
 
 // 1. Only allow POST requests
 if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
