@@ -215,16 +215,6 @@ try {
 
     $whereClauses = ["q.publication_status = 'APPROVED'"];
     $queryParams = [];
-<<<<<<< HEAD
-=======
-
-    if ($currentUserId !== false && $currentUserId !== null) {
-        $whereClauses = [
-            "(q.publication_status = 'APPROVED' OR q.user_id = :current_user_id)"
-        ];
-        $queryParams['current_user_id'] = $currentUserId;
-    }
->>>>>>> 5397148d9d48223e7d0ac017e865fb11d9674826
 
     if ($searchTerm !== '') {
         $whereClauses[] = '(q.question_title LIKE :search_title OR q.question_description LIKE :search_description)';

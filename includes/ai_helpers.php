@@ -209,7 +209,7 @@ function groqApiRequest(string $method, string $endpoint, ?array $payload = null
         $responseBody = curl_exec($handle);
         $httpStatus = (int)curl_getinfo($handle, CURLINFO_HTTP_CODE);
         $curlError = curl_errno($handle);
-        curl_close($handle);
+        unset($handle);
 
         if (!is_string($responseBody)) {
             return [
@@ -1228,12 +1228,15 @@ function moderateAnswer(
     $officialEvidence = is_array($retrieval['evidence'] ?? null)
         ? $retrieval['evidence']
         : [];
+    $retrievedSourceUrls = [];
+    foreach ($officialEvidence as $item) {
+        if (is_array($item) && isset($item['source_url'])) {
+            $retrievedSourceUrls[] = (string)$item['source_url'];
+        }
+    }
     $allowedSourceUrls = array_values(array_unique(array_merge(
         collegeKnowledgeBaseOfficialUrls($questionCategory),
-        array_map(
-            static fn(array $item): string => (string)($item['source_url'] ?? ''),
-            $officialEvidence
-        )
+        $retrievedSourceUrls
     )));
 
     $systemPrompt = <<<'PROMPT'
