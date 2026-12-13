@@ -81,9 +81,24 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         try {
 
             $adminId = filter_var(
-                $_SESSION['user_id'] ?? null,
-                FILTER_VALIDATE_INT
+                $_SESSION['admin_id'] ?? null,
+                FILTER_VALIDATE_INT,
+                ['options' => ['min_range' => 1]]
             );
+            if ($adminId === false) {
+                throw new RuntimeException('Unable to verify the administrator account.');
+            }
+
+            $pdo->beginTransaction();
+
+            $previousReport = $pdo->prepare(
+                'SELECT status, admin_notes
+                 FROM user_reports
+                 WHERE report_id = :report_id
+                 FOR UPDATE'
+            );
+            $previousReport->execute([':report_id' => $reportId]);
+            $previousValues = $previousReport->fetch(PDO::FETCH_ASSOC);
 
             $stmt = $pdo->prepare("
                 UPDATE user_reports
@@ -101,6 +116,38 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 ':report_id' => $reportId
             ]);
 
+            if ($stmt->rowCount() > 0) {
+                $statusDescription = [
+                    'Resolved' => 'Administrator resolved a report',
+                    'Dismissed' => 'Administrator dismissed a report'
+                ];
+                $activity = $pdo->prepare(
+                    'INSERT INTO admin_activity_logs
+                        (admin_id, module, action_type, target_id, description, old_values, new_values, ip_address)
+                     VALUES
+                        (:admin_id, :module, :action_type, :target_id, :description, :old_values, :new_values, :ip_address)'
+                );
+                $activity->execute([
+                    ':admin_id' => (int)$adminId,
+                    ':module' => 'reports',
+                    ':action_type' => strtolower(str_replace(' ', '_', $newStatus)),
+                    ':target_id' => $reportId,
+                    ':description' => $statusDescription[$newStatus]
+                        ?? 'Administrator updated a report',
+                    ':old_values' => json_encode(
+                        $previousValues ?: [],
+                        JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE
+                    ),
+                    ':new_values' => json_encode(
+                        ['status' => $newStatus, 'admin_notes' => $adminNotes !== '' ? $adminNotes : null],
+                        JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE
+                    ),
+                    ':ip_address' => $_SERVER['REMOTE_ADDR'] ?? null
+                ]);
+            }
+
+            $pdo->commit();
+
             $_SESSION['csrf_token'] = bin2hex(random_bytes(32));
 
             header('Location: reports.php?updated=1');
@@ -108,8 +155,21 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
         } catch (PDOException $ex) {
 
+            if ($pdo->inTransaction()) {
+                $pdo->rollBack();
+            }
+
             error_log('Report update error: ' . $ex->getMessage());
 
+            $error = 'Unable to update the report. Please try again.';
+
+        } catch (Throwable $ex) {
+
+            if ($pdo->inTransaction()) {
+                $pdo->rollBack();
+            }
+
+            error_log('Report update error: ' . $ex->getMessage());
             $error = 'Unable to update the report. Please try again.';
 
         }

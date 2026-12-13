@@ -24,15 +24,9 @@ $mainMenu = [
     ],
 
     [
-        'title' => 'Question Management',
-        'icon' => 'bi-chat',
-        'link' => '/AITAMslack/admin/questions.php'
-    ],
-
-    [
-        'title' => 'Answer Management',
-        'icon' => 'bi-chat-left-text',
-        'link' => '/AITAMslack/admin/answers.php'
+        'title' => 'Question & Answer Management',
+        'icon' => 'bi-chat-square-text',
+        'link' => '/AITAMslack/admin/question-answer-management.php'
     ],
 
     [
@@ -41,7 +35,7 @@ $mainMenu = [
         'link' => '/AITAMslack/admin/reports.php'
     ],
     [
-        'title' => 'Reply Moderation',
+        'title' => 'Reply Management',
         'icon' => 'bi-chat-square-dots',
         'link' => '/AITAMslack/admin/replies.php'
     ],

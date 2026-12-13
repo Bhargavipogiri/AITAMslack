@@ -2,6 +2,134 @@
 
 require_once __DIR__ . '/includes/bootstrap.php';
 
+$questionReportReasons = [
+    'Spam or misleading question',
+    'Irrelevant to college or academics',
+    'Duplicate question',
+    'Inappropriate or offensive content',
+    'Contains personal information',
+    'False or misleading information',
+    'Advertisement or promotional content',
+    'Other',
+];
+
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['report_action'] ?? '') === 'question') {
+    header('Content-Type: application/json; charset=utf-8');
+
+    $reportJson = static function (array $payload, int $status = 200): void {
+        http_response_code($status);
+        echo json_encode($payload, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+        exit;
+    };
+
+    $userId = filter_var(
+        $_SESSION['user_id'] ?? null,
+        FILTER_VALIDATE_INT,
+        ['options' => ['min_range' => 1]]
+    );
+    if ($userId === false) {
+        $reportJson(['ok' => false, 'error' => 'Please sign in before reporting a question.'], 401);
+    }
+
+    $submittedToken = $_POST['csrf_token'] ?? null;
+    $sessionToken = $_SESSION['csrf_token'] ?? null;
+    if (
+        !is_string($submittedToken)
+        || !is_string($sessionToken)
+        || $sessionToken === ''
+        || !hash_equals($sessionToken, $submittedToken)
+    ) {
+        $reportJson(['ok' => false, 'error' => 'Invalid security token. Please refresh and try again.'], 403);
+    }
+
+    $questionId = filter_var(
+        $_POST['content_id'] ?? null,
+        FILTER_VALIDATE_INT,
+        ['options' => ['min_range' => 1]]
+    );
+    $reason = is_string($_POST['reason'] ?? null) ? trim($_POST['reason']) : '';
+    $otherExplanation = is_string($_POST['other_explanation'] ?? null)
+        ? trim($_POST['other_explanation'])
+        : '';
+
+    if ($questionId === false || !in_array($reason, $questionReportReasons, true)) {
+        $reportJson(['ok' => false, 'error' => 'Please select a valid report reason and question.'], 422);
+    }
+    if ($reason === 'Other' && $otherExplanation === '') {
+        $reportJson(['ok' => false, 'error' => 'Please explain the reason for your report.'], 422);
+    }
+    if (mb_strlen($otherExplanation) > 2000) {
+        $reportJson(['ok' => false, 'error' => 'Your explanation must not exceed 2000 characters.'], 422);
+    }
+
+    try {
+        $pdo = db();
+
+        $statusStmt = $pdo->prepare('SELECT status FROM users WHERE user_id = :id LIMIT 1');
+        $statusStmt->execute([':id' => (int)$userId]);
+        if ($statusStmt->fetchColumn() !== 'active') {
+            $reportJson(['ok' => false, 'error' => 'Your account cannot submit reports.'], 403);
+        }
+
+        $pdo->beginTransaction();
+
+        $questionStmt = $pdo->prepare(
+            "SELECT id
+             FROM questions
+             WHERE id = :id
+               AND publication_status = 'APPROVED'
+             LIMIT 1
+             FOR UPDATE"
+        );
+        $questionStmt->execute([':id' => (int)$questionId]);
+        if (!$questionStmt->fetchColumn()) {
+            $pdo->rollBack();
+            $reportJson(['ok' => false, 'error' => 'The reported question no longer exists.'], 404);
+        }
+
+        $duplicateStmt = $pdo->prepare(
+            'SELECT id
+             FROM reported_questions
+             WHERE question_id = :question_id
+               AND reported_by = :reported_by
+             LIMIT 1'
+        );
+        $duplicateStmt->execute([
+            ':question_id' => (int)$questionId,
+            ':reported_by' => (int)$userId,
+        ]);
+        if ($duplicateStmt->fetchColumn()) {
+            $pdo->rollBack();
+            $reportJson(['ok' => false, 'error' => 'You have already reported this question.'], 409);
+        }
+
+        $insertStmt = $pdo->prepare(
+            "INSERT INTO reported_questions
+             (question_id, reported_by, reason, report_description, report_status, reported_at)
+             VALUES
+             (:question_id, :reported_by, :reason, :report_description, 'pending', NOW())"
+        );
+        $insertStmt->execute([
+            ':question_id' => (int)$questionId,
+            ':reported_by' => (int)$userId,
+            ':reason' => $reason,
+            ':report_description' => $reason === 'Other' ? $otherExplanation : null,
+        ]);
+
+        $pdo->commit();
+        $reportJson([
+            'ok' => true,
+            'message' => 'Report submitted successfully. It is now pending review.',
+        ]);
+    } catch (PDOException $error) {
+        if (db()->inTransaction()) {
+            db()->rollBack();
+        }
+        error_log('Question report submission error: ' . $error->getMessage());
+        $reportJson(['ok' => false, 'error' => 'Unable to submit the report. Please try again.'], 500);
+    }
+}
+
 $questions = [];
 $publicQuestionCount = 0;
 $filteredQuestionCount = 0;
@@ -28,6 +156,12 @@ if (!in_array($selectedCategory, $categories, true)) {
 }
 
 $hasActiveFilters = $searchTerm !== '' || $selectedCategory !== '';
+$currentUserId = filter_var(
+    $_SESSION['user_id'] ?? null,
+    FILTER_VALIDATE_INT,
+    ['options' => ['min_range' => 1]]
+);
+$canReport = $currentUserId !== false && $currentUserId !== null;
 
 /* =====================================
    HELPER FUNCTION
@@ -81,18 +215,6 @@ try {
 
     $whereClauses = ["q.publication_status = 'APPROVED'"];
     $queryParams = [];
-    $currentUserId = filter_var(
-        $_SESSION['user_id'] ?? null,
-        FILTER_VALIDATE_INT,
-        ['options' => ['min_range' => 1]]
-    );
-
-    if ($currentUserId !== false && $currentUserId !== null) {
-        $whereClauses = [
-            "(q.publication_status = 'APPROVED' OR q.user_id = :current_user_id)"
-        ];
-        $queryParams['current_user_id'] = $currentUserId;
-    }
 
     if ($searchTerm !== '') {
         $whereClauses[] = '(q.question_title LIKE :search_title OR q.question_description LIKE :search_description)';
@@ -129,6 +251,11 @@ try {
             q.status,
             q.publication_status,
             q.created_at,
+            (
+                SELECT COUNT(*)
+                FROM answers a
+                WHERE a.question_id = q.id
+            ) AS answer_count,
             COALESCE(
                 NULLIF(u.full_name, ''),
                 CONCAT('User #', q.user_id)
@@ -500,6 +627,10 @@ body[data-theme="dark"] .question-card {
 ===================================== */
 
 .question-actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
     margin-top: 22px;
     padding-top: 18px;
     border-top: 1px solid var(--history-border);
@@ -525,6 +656,154 @@ body[data-theme="dark"] .question-card {
 .answer-btn:focus-visible {
     outline: 2px solid var(--color-blue-500);
     outline-offset: 3px;
+}
+
+.report-content-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    min-height: 34px;
+    padding: 7px 10px;
+    border: 1px solid var(--history-border);
+    border-radius: 8px;
+    background: var(--history-card);
+    color: var(--history-muted);
+    font-size: 13px;
+    font-weight: 700;
+    cursor: pointer;
+}
+
+.report-content-btn:hover {
+    color: #1C4D8D;
+    border-color: #4988C4;
+    background: var(--history-soft);
+}
+
+.report-modal {
+    position: fixed;
+    inset: 0;
+    z-index: 2000;
+    display: none;
+    align-items: center;
+    justify-content: center;
+    padding: 20px;
+    background: rgba(15, 40, 84, 0.58);
+}
+
+.report-modal.is-open {
+    display: flex;
+}
+
+.report-dialog {
+    width: min(520px, 100%);
+    max-height: 90vh;
+    overflow-y: auto;
+    border-radius: 14px;
+    background: #FFFFFF;
+    color: #172033;
+    border: 1px solid #CBD5E1;
+    box-shadow: 0 20px 60px rgba(15, 40, 84, 0.38);
+    position: relative;
+    z-index: 2001;
+    opacity: 1;
+}
+
+.report-dialog-header,
+.report-dialog-footer {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 16px 20px;
+}
+
+.report-dialog-header {
+    border-bottom: 1px solid #DCE3ED;
+    background: #FFFFFF;
+}
+
+.report-dialog-header h2 {
+    margin: 0;
+    color: #0F2854;
+    font-size: 19px;
+    font-weight: 800;
+}
+
+.report-dialog-body {
+    display: grid;
+    gap: 14px;
+    padding: 20px;
+    background: #FFFFFF;
+}
+
+.report-dialog-body label {
+    color: #172033;
+    font-size: 14px;
+    font-weight: 700;
+}
+
+.report-dialog-body select,
+.report-dialog-body textarea {
+    width: 100%;
+    border: 1px solid #9FB1C7;
+    border-radius: 9px;
+    background: #FFFFFF;
+    color: #172033;
+    padding: 11px 12px;
+    opacity: 1;
+}
+
+.report-dialog-body textarea {
+    min-height: 110px;
+    resize: vertical;
+}
+
+.report-dialog-footer {
+    justify-content: flex-end;
+    border-top: 1px solid #DCE3ED;
+    background: #FFFFFF;
+}
+
+.report-dialog-footer button {
+    min-height: 38px;
+    border-radius: 8px;
+    padding: 8px 14px;
+    font-weight: 700;
+}
+
+.report-cancel-btn {
+    border: 1px solid #9FB1C7;
+    background: #FFFFFF;
+    color: #172033;
+}
+
+.report-submit-btn {
+    border: 1px solid #1C4D8D;
+    background: #1C4D8D;
+    color: #fff;
+}
+
+.report-submit-btn:disabled {
+    opacity: 0.65;
+    cursor: wait;
+}
+
+@media (max-width: 600px) {
+    .report-modal {
+        padding: 12px;
+    }
+
+    .report-dialog {
+        width: 100%;
+        max-height: calc(100vh - 24px);
+    }
+
+    .report-dialog-header,
+    .report-dialog-footer,
+    .report-dialog-body {
+        padding-left: 16px;
+        padding-right: 16px;
+    }
 }
 
 /* =====================================
@@ -886,7 +1165,7 @@ body[data-theme="dark"] .page-btn.active {
                     <!-- QUESTION DETAILS -->
 
                     <div class="question-meta">
-                        <span>Question ID: #<?= e((string)$question['id']) ?></span>
+                        <span>Answers: <?= e((string)$question['answer_count']) ?></span>
                         <span>User: <?= e((string)$question['user_name']) ?></span>
                         <span>Category: <?= e((string)$question['category']) ?></span>
                         <span>
@@ -906,6 +1185,18 @@ body[data-theme="dark"] .page-btn.active {
                             >
                                 Answer →
                             </a>
+                            <?php if ($canReport): ?>
+                                <button
+                                    type="button"
+                                    class="report-content-btn"
+                                    data-report-content="question"
+                                    data-report-id="<?= e((string)$question['id']) ?>"
+                                    aria-label="Report question: <?= e($question['question_title']) ?>"
+                                >
+                                    <i class="bi bi-flag" aria-hidden="true"></i>
+                                    Report
+                                </button>
+                            <?php endif; ?>
                         <?php elseif ($isPendingReview): ?>
                             <span class="question-meta">
                                 This question is visible only to you
@@ -1018,7 +1309,156 @@ body[data-theme="dark"] .page-btn.active {
 
 </main>
 
+<?php if ($canReport): ?>
+<div
+    class="report-modal"
+    id="contentReportModal"
+    role="dialog"
+    aria-modal="true"
+    aria-labelledby="contentReportTitle"
+>
+    <div class="report-dialog">
+        <div class="report-dialog-header">
+            <h2 id="contentReportTitle">Report Question</h2>
+            <button type="button" class="report-cancel-btn" data-report-close aria-label="Close report form">
+                <i class="bi bi-x-lg" aria-hidden="true"></i>
+            </button>
+        </div>
+        <form id="contentReportForm">
+            <div class="report-dialog-body">
+                <?= csrf_field() ?>
+                <input type="hidden" name="report_action" value="question">
+                <input type="hidden" name="content_type" id="reportContentType">
+                <input type="hidden" name="content_id" id="reportContentId">
+                <label for="reportReason">Reason</label>
+                <select name="reason" id="reportReason" required>
+                    <option value="">Select a reason for reporting</option>
+                    <option value="Spam or misleading question">Spam or misleading question</option>
+                    <option value="Irrelevant to college or academics">Irrelevant to college or academics</option>
+                    <option value="Duplicate question">Duplicate question</option>
+                    <option value="Inappropriate or offensive content">Inappropriate or offensive content</option>
+                    <option value="Contains personal information">Contains personal information</option>
+                    <option value="False or misleading information">False or misleading information</option>
+                    <option value="Advertisement or promotional content">Advertisement or promotional content</option>
+                    <option value="Other">Other</option>
+                </select>
+                <div id="otherReasonGroup" hidden>
+                    <label for="otherExplanation">Explain why this question should be reported</label>
+                </div>
+                <textarea
+                    name="other_explanation"
+                    id="otherExplanation"
+                    maxlength="2000"
+                    placeholder="Describe the issue..."
+                    hidden
+                ></textarea>
+                <div id="reportFeedback" role="alert" aria-live="polite" hidden></div>
+            </div>
+            <div class="report-dialog-footer">
+                <button type="button" class="report-cancel-btn" data-report-close>Cancel</button>
+                <button type="submit" class="report-submit-btn" id="reportSubmit">Submit Report</button>
+            </div>
+        </form>
+    </div>
+</div>
+<?php endif; ?>
+
 <?php include __DIR__ . '/footer.php'; ?>
+
+<?php if ($canReport): ?>
+<script>
+    const reportModal = document.getElementById('contentReportModal');
+    const reportForm = document.getElementById('contentReportForm');
+    const reportFeedback = document.getElementById('reportFeedback');
+    const reportSubmit = document.getElementById('reportSubmit');
+
+    function closeReportModal() {
+        reportModal.classList.remove('is-open');
+        reportForm.reset();
+        otherReasonGroup.hidden = true;
+        otherExplanation.hidden = true;
+        otherExplanation.required = false;
+        reportFeedback.hidden = true;
+        reportFeedback.textContent = '';
+    }
+
+    document.querySelectorAll('[data-report-content="question"]').forEach((button) => {
+        button.addEventListener('click', () => {
+            document.getElementById('reportContentType').value = 'question';
+            document.getElementById('reportContentId').value = button.dataset.reportId;
+            reportFeedback.hidden = true;
+            reportModal.classList.add('is-open');
+            document.getElementById('reportReason').focus();
+        });
+    });
+
+    const reportReason = document.getElementById('reportReason');
+    const otherReasonGroup = document.getElementById('otherReasonGroup');
+    const otherExplanation = document.getElementById('otherExplanation');
+
+    reportReason.addEventListener('change', () => {
+        const showOther = reportReason.value === 'Other';
+        otherReasonGroup.hidden = !showOther;
+        otherExplanation.hidden = !showOther;
+        otherExplanation.required = showOther;
+        if (!showOther) otherExplanation.value = '';
+    });
+
+    document.querySelectorAll('[data-report-close]').forEach((button) => {
+        button.addEventListener('click', closeReportModal);
+    });
+
+    reportModal.addEventListener('click', (event) => {
+        if (event.target === reportModal) closeReportModal();
+    });
+
+    document.addEventListener('keydown', (event) => {
+        if (event.key === 'Escape' && reportModal.classList.contains('is-open')) {
+            closeReportModal();
+        }
+    });
+
+    reportForm.addEventListener('submit', async (event) => {
+        event.preventDefault();
+        if (!reportReason.value) {
+            reportFeedback.textContent = 'Please select a reason for reporting.';
+            reportFeedback.hidden = false;
+            reportReason.focus();
+            return;
+        }
+        if (reportReason.value === 'Other' && otherExplanation.value.trim() === '') {
+            reportFeedback.textContent = 'Please explain the reason for your report.';
+            reportFeedback.hidden = false;
+            otherExplanation.focus();
+            return;
+        }
+        reportSubmit.disabled = true;
+        reportSubmit.textContent = 'Submitting...';
+        reportFeedback.hidden = true;
+
+        try {
+            const response = await fetch('./question-history.php', {
+                method: 'POST',
+                body: new FormData(reportForm),
+                headers: { 'Accept': 'application/json' },
+                credentials: 'same-origin'
+            });
+            const payload = await response.json();
+            if (!response.ok || !payload.ok) {
+                throw new Error(payload.error || 'Unable to submit the report.');
+            }
+            closeReportModal();
+            alert(payload.message);
+        } catch (error) {
+            reportFeedback.textContent = error.message;
+            reportFeedback.hidden = false;
+        } finally {
+            reportSubmit.disabled = false;
+            reportSubmit.textContent = 'Submit Report';
+        }
+    });
+</script>
+<?php endif; ?>
 
 </body>
 </html>

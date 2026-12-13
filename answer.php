@@ -249,20 +249,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             : [];
 
 
-        /*
-         * AI MODERATION
-         */
-
-        $validation = validateCollegeContent(
-            $conn,
-            (int)$currentUserId,
-            'answer',
-            (string)($question['category'] ?? ''),
-            $answerText,
-            (string)$question['question_title'],
-            (string)$question['question_description']
-        );
-
+        /* GROK VALIDATES THE QUESTION AND ANSWER AGAINST ITS CATEGORY KNOWLEDGE BASE */
         $moderation = groqRateLimitAllowed((int)$currentUserId, 'answer')
             ? moderateAnswer(
                 (string)$question['question_title'],
@@ -273,27 +260,30 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             )
             : groqModerationFailure('answer', 'rate_limited');
 
-
-        if (collegeAnswerCanUseRelevanceFallback($validation, $moderation)) {
-            $validation = collegeValidationResult(
-                'answer',
-                'RELEVANT',
-                (string)($question['category'] ?? 'Unknown'),
-                'groq_relevance_fallback',
-                $moderation['model'] ?? null
-            );
-        }
-
-        $answerDecision = collegeAnswerValidationDecision(
-            $validation,
-            $moderation
+        $answerDecision = collegeAnswerKnowledgeBaseDecision(
+            $moderation,
+            (string)($question['category'] ?? '')
         );
+
+        if (($answerDecision['result'] ?? '') === 'UNAVAILABLE') {
+            error_log(
+                'Answer validation unavailable: ' .
+                ($moderation['api_status'] ?? 'invalid_model_response')
+            );
+            header('Location: ' . $buildAnswerUrl(
+                (int)$questionId,
+                $searchQuery,
+                $selectedCategory,
+                array_merge($redirectPageExtra, ['error' => 'validation'])
+            ));
+            exit();
+        }
 
         if (($answerDecision['result'] ?? '') === 'REJECT') {
             $_SESSION['flash']['answer_validation'] = [
                 'result' => 'REJECT',
                 'reason' => $answerDecision['explanation'],
-                'category' => $validation['category'] ?? 'Unknown',
+                'category' => $moderation['moderation']['category'] ?? 'Unknown',
             ];
             header('Location: ' . $buildAnswerUrl(
                 (int)$questionId,
@@ -304,9 +294,14 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             exit();
         }
 
-        $publicationStatus = ($answerDecision['result'] ?? '') === 'ACCEPT'
-            ? 'APPROVED'
-            : 'PENDING';
+        $publicationStatus = 'APPROVED';
+        $validation = collegeValidationResult(
+            'answer',
+            'RELEVANT',
+            (string)($question['category'] ?? 'Unknown'),
+            'groq_knowledge_base',
+            $moderation['model'] ?? null
+        );
 
         /*
          * INSERT ANSWER
@@ -339,6 +334,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
              FROM answers
              WHERE question_id = :question_id
                AND user_id = :user_id
+               AND publication_status = \'APPROVED\'
                AND answer_text = :answer_text
              LIMIT 1
              FOR UPDATE'
@@ -444,7 +440,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $selectedCategory,
             array_merge(
                 $redirectPageExtra,
-                ['success' => $publicationStatus === 'APPROVED' ? 'approved' : 'pending']
+                ['success' => 'approved']
             )
         ));
 
@@ -492,6 +488,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 $questions = [];
 $answerQuery = null;
 $answerFetchError = false;
+$answerRepliesAvailable = false;
 
 try {
     $whereClauses = ["q.publication_status = 'APPROVED'"];
@@ -562,6 +559,24 @@ try {
 
     $questions = $stmt->fetchAll(PDO::FETCH_ASSOC);
 
+    $replyTableCheck = $conn->prepare(
+        'SELECT COUNT(*)
+         FROM information_schema.tables
+         WHERE table_schema = DATABASE()
+           AND table_name = :table_name'
+    );
+    $replyTableCheck->execute(['table_name' => 'answer_replies']);
+    $answerRepliesAvailable = (int)$replyTableCheck->fetchColumn() > 0;
+    $replyCountSelect = $answerRepliesAvailable
+        ? "(
+                SELECT COUNT(*)
+                FROM answer_replies ar
+                WHERE ar.answer_id = a.id
+                  AND ar.publication_status = 'APPROVED'
+                  AND ar.deleted_at IS NULL
+            ) AS reply_count,"
+        : '0 AS reply_count,';
+
     /* Fetch approved answers only. */
 
     $answerQuery = $conn->prepare(
@@ -571,13 +586,7 @@ try {
             a.answer_text,
             a.created_at,
             a.publication_status,
-            (
-                SELECT COUNT(*)
-                FROM answer_replies ar
-                WHERE ar.answer_id = a.id
-                  AND ar.publication_status = 'APPROVED'
-                  AND ar.deleted_at IS NULL
-            ) AS reply_count,
+            {$replyCountSelect}
             u.full_name AS author_name,
             u.department AS author_department
          FROM answers a
@@ -844,6 +853,161 @@ body[data-theme="dark"] .question-card {
 
     font-size: 13px;
     font-weight: 700;
+}
+
+.content-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin-top: 14px;
+}
+
+.report-content-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    min-height: 34px;
+    padding: 7px 10px;
+    border: 1px solid var(--answer-border);
+    border-radius: 8px;
+    background: var(--answer-card);
+    color: var(--answer-muted);
+    font-size: 13px;
+    font-weight: 700;
+    cursor: pointer;
+}
+
+.report-content-btn:hover {
+    color: #1C4D8D;
+    border-color: #4988C4;
+    background: var(--answer-soft);
+}
+
+.report-modal {
+    position: fixed;
+    inset: 0;
+    z-index: 2000;
+    display: none;
+    align-items: center;
+    justify-content: center;
+    padding: 20px;
+    background: rgba(15, 40, 84, 0.58);
+}
+
+.report-modal.is-open {
+    display: flex;
+}
+
+.report-dialog {
+    width: min(520px, 100%);
+    max-height: 90vh;
+    overflow-y: auto;
+    border-radius: 14px;
+    background: #FFFFFF;
+    color: #172033;
+    border: 1px solid #CBD5E1;
+    box-shadow: 0 20px 60px rgba(15, 40, 84, 0.38);
+    position: relative;
+    z-index: 2001;
+    opacity: 1;
+}
+
+.report-dialog-header,
+.report-dialog-footer {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 16px 20px;
+}
+
+.report-dialog-header {
+    border-bottom: 1px solid #DCE3ED;
+    background: #FFFFFF;
+}
+
+.report-dialog-header h2 {
+    margin: 0;
+    color: #0F2854;
+    font-size: 19px;
+    font-weight: 800;
+}
+
+.report-dialog-body {
+    display: grid;
+    gap: 14px;
+    padding: 20px;
+    background: #FFFFFF;
+}
+
+.report-dialog-body label {
+    color: #172033;
+    font-size: 14px;
+    font-weight: 700;
+}
+
+.report-dialog-body select,
+.report-dialog-body textarea {
+    width: 100%;
+    border: 1px solid #9FB1C7;
+    border-radius: 9px;
+    background: #FFFFFF;
+    color: #172033;
+    padding: 11px 12px;
+    opacity: 1;
+}
+
+.report-dialog-body textarea {
+    min-height: 110px;
+    resize: vertical;
+}
+
+.report-dialog-footer {
+    justify-content: flex-end;
+    border-top: 1px solid #DCE3ED;
+    background: #FFFFFF;
+}
+
+.report-dialog-footer button {
+    min-height: 38px;
+    border-radius: 8px;
+    padding: 8px 14px;
+    font-weight: 700;
+}
+
+.report-cancel-btn {
+    border: 1px solid #9FB1C7;
+    background: #FFFFFF;
+    color: #172033;
+}
+
+.report-submit-btn {
+    border: 1px solid #1C4D8D;
+    background: #1C4D8D;
+    color: #fff;
+}
+
+.report-submit-btn:disabled {
+    opacity: 0.65;
+    cursor: wait;
+}
+
+@media (max-width: 600px) {
+    .report-modal {
+        padding: 12px;
+    }
+
+    .report-dialog {
+        width: 100%;
+        max-height: calc(100vh - 24px);
+    }
+
+    .report-dialog-header,
+    .report-dialog-footer,
+    .report-dialog-body {
+        padding-left: 16px;
+        padding-right: 16px;
+    }
 }
 
 /* =====================================
@@ -1258,7 +1422,7 @@ body[data-theme="dark"] .page-btn.active {
                 Validation: <?= e($validationNoticeResult) ?>
                 · <?= e((string)($answerValidationNotice['category'] ?? 'Unknown')) ?>
             </strong>
-            <?= e((string)($answerValidationNotice['reason'] ?? 'Moderator review is required.')) ?>
+            <?= e((string)($answerValidationNotice['reason'] ?? 'The answer could not be validated.')) ?>
         </div>
     <?php endif; ?>
 
@@ -1273,6 +1437,10 @@ body[data-theme="dark"] .page-btn.active {
             if ($_GET['error'] === 'database') {
 
                 echo 'Unable to save your answer. Please try again.';
+
+            } elseif ($_GET['error'] === 'validation') {
+
+                echo 'AI validation is temporarily unavailable. Your answer was not submitted; please try again.';
 
             } elseif ($_GET['error'] === 'duplicate') {
 
@@ -1382,6 +1550,18 @@ body[data-theme="dark"] .page-btn.active {
                     <?= e((string)$question['category']) ?>
                 </span>
 
+                <div class="content-actions">
+                    <button
+                        type="button"
+                        class="report-content-btn"
+                        data-report-content="question"
+                        data-report-id="<?= e((string)$question['id']) ?>"
+                    >
+                        <i class="bi bi-flag" aria-hidden="true"></i>
+                        Report
+                    </button>
+                </div>
+
 
                 <!-- ANSWERS SECTION -->
                 <div class="answers-section">
@@ -1401,8 +1581,56 @@ body[data-theme="dark"] .page-btn.active {
                             $answers = $answerQuery->fetchAll(
                                 PDO::FETCH_ASSOC
                             );
+
+                            foreach ($answers as &$answerRow) {
+                                $answerRow['reply_count'] = 0;
+                            }
+                            unset($answerRow);
+
+                            if ($answers !== []) {
+                                $answerIds = array_map(
+                                    static function (array $answerRow): int {
+                                        return (int)$answerRow['id'];
+                                    },
+                                    $answers
+                                );
+                                $placeholders = implode(
+                                    ',',
+                                    array_fill(0, count($answerIds), '?')
+                                );
+
+                                try {
+                                    $replyCountQuery = $conn->prepare(
+                                        "SELECT answer_id, COUNT(*) AS reply_count
+                                         FROM answer_replies
+                                         WHERE answer_id IN ({$placeholders})
+                                           AND publication_status = 'APPROVED'
+                                           AND deleted_at IS NULL
+                                         GROUP BY answer_id"
+                                    );
+                                    $replyCountQuery->execute($answerIds);
+                                    $replyCounts = $replyCountQuery->fetchAll(
+                                        PDO::FETCH_KEY_PAIR
+                                    );
+
+                                    foreach ($answers as &$answerRow) {
+                                        $answerRow['reply_count'] = (int)(
+                                            $replyCounts[$answerRow['id']] ?? 0
+                                        );
+                                    }
+                                    unset($answerRow);
+                                } catch (PDOException $replyCountError) {
+                                    error_log(
+                                        'Answer reply count lookup failed: ' .
+                                        $replyCountError->getMessage()
+                                    );
+                                }
+                            }
                         } catch (PDOException $e) {
-                            error_log('Answer Fetch Error: ' . $e->getMessage());
+                            error_log(
+                                'Answer Fetch Error (' . $e->getCode() . '): ' .
+                                $e->getMessage()
+                            );
                             $answerFetchError = true;
                             $answerQuery = null;
                         }
@@ -1462,35 +1690,37 @@ body[data-theme="dark"] .page-btn.active {
 
                                 </div>
 
-                                <div class="answer-actions">
-                                    <button
-                                        type="button"
-                                        class="reply-toggle"
-                                        data-action="toggle-replies"
-                                        aria-expanded="false"
-                                        aria-controls="reply-thread-<?= e($answer['id']) ?>"
-                                    >
-                                        Reply
-                                        <span
-                                            class="reply-count"
-                                            data-reply-count
-                                        ><?= e($answer['reply_count']) ?></span>
-                                    </button>
-                                </div>
+                                <?php if ($answerRepliesAvailable): ?>
+                                    <div class="answer-actions">
+                                        <button
+                                            type="button"
+                                            class="reply-toggle"
+                                            data-action="toggle-replies"
+                                            aria-expanded="false"
+                                            aria-controls="reply-thread-<?= e($answer['id']) ?>"
+                                        >
+                                            Reply
+                                            <span
+                                                class="reply-count"
+                                                data-reply-count
+                                            ><?= e($answer['reply_count']) ?></span>
+                                        </button>
+                                    </div>
 
-                                <div
-                                    id="reply-thread-<?= e($answer['id']) ?>"
-                                    class="reply-thread"
-                                    data-reply-thread
-                                    hidden
-                                >
+                                    <div
+                                        id="reply-thread-<?= e($answer['id']) ?>"
+                                        class="reply-thread"
+                                        data-reply-thread
+                                        hidden
+                                    >
                                     <div
                                         class="reply-loading"
                                         data-reply-loading
                                         hidden
                                     >
                                         Loading replies...
-                                    </div>
+                                        </div>
+                                    <?php endif; ?>
 
                                     <div
                                         class="reply-list"
@@ -1522,6 +1752,11 @@ body[data-theme="dark"] .page-btn.active {
                                                 name="answer_id"
                                                 value="<?= e($answer['id']) ?>"
                                             >
+                                            <input
+                                                type="hidden"
+                                                name="submission_token"
+                                                value="<?= e(bin2hex(random_bytes(32))) ?>"
+                                            >
                                             <label for="reply-content-<?= e($answer['id']) ?>">
                                                 Add a reply
                                             </label>
@@ -1551,7 +1786,7 @@ body[data-theme="dark"] .page-btn.active {
                     <?php else: ?>
 
                         <p class="answer-meta">
-                            No answers yet
+                            No answers yet. Be the first to answer!
                         </p>
 
                     <?php endif; ?>
@@ -1722,6 +1957,52 @@ body[data-theme="dark"] .page-btn.active {
 
 </main>
 
+<div
+    class="report-modal"
+    id="contentReportModal"
+    role="dialog"
+    aria-modal="true"
+    aria-labelledby="contentReportTitle"
+>
+    <div class="report-dialog">
+        <div class="report-dialog-header">
+            <h2 id="contentReportTitle">Report content</h2>
+            <button type="button" class="report-cancel-btn" data-report-close aria-label="Close report form">
+                <i class="bi bi-x-lg" aria-hidden="true"></i>
+            </button>
+        </div>
+        <form id="contentReportForm">
+            <div class="report-dialog-body">
+                <?= csrf_field() ?>
+                <input type="hidden" name="content_type" id="reportContentType">
+                <input type="hidden" name="content_id" id="reportContentId">
+                <label for="reportReason">Reason</label>
+                <select name="reason" id="reportReason" required>
+                    <option value="">Select a reason</option>
+                    <option value="Spam or misleading content">Spam or misleading content</option>
+                    <option value="Harassment or bullying">Harassment or bullying</option>
+                    <option value="Inappropriate or vulgar content">Inappropriate or vulgar content</option>
+                    <option value="Incorrect information">Incorrect information</option>
+                    <option value="Irrelevant content">Irrelevant content</option>
+                    <option value="Other">Other</option>
+                </select>
+                <label for="reportDescription">Additional description (optional)</label>
+                <textarea
+                    name="description"
+                    id="reportDescription"
+                    maxlength="2000"
+                    placeholder="Explain why this content should be reviewed..."
+                ></textarea>
+                <div class="message error" id="reportFeedback" role="alert" hidden></div>
+            </div>
+            <div class="report-dialog-footer">
+                <button type="button" class="report-cancel-btn" data-report-close>Cancel</button>
+                <button type="submit" class="report-submit-btn" id="reportSubmit">Submit Report</button>
+            </div>
+        </form>
+    </div>
+</div>
+
 <?php include __DIR__ . '/footer.php'; ?>
 
 <script>
@@ -1740,6 +2021,72 @@ body[data-theme="dark"] .page-btn.active {
         questionCategory.form.submit();
     });
     syncClearButtonVisibility();
+
+    const reportModal = document.getElementById('contentReportModal');
+    const reportForm = document.getElementById('contentReportForm');
+    const reportFeedback = document.getElementById('reportFeedback');
+    const reportSubmit = document.getElementById('reportSubmit');
+
+    function closeReportModal() {
+        reportModal.classList.remove('is-open');
+        reportForm.reset();
+        reportFeedback.hidden = true;
+        reportFeedback.textContent = '';
+    }
+
+    document.querySelectorAll('[data-report-content]').forEach((button) => {
+        button.addEventListener('click', () => {
+            document.getElementById('reportContentType').value =
+                button.dataset.reportContent;
+            document.getElementById('reportContentId').value =
+                button.dataset.reportId;
+            reportFeedback.hidden = true;
+            reportModal.classList.add('is-open');
+            document.getElementById('reportReason').focus();
+        });
+    });
+
+    document.querySelectorAll('[data-report-close]').forEach((button) => {
+        button.addEventListener('click', closeReportModal);
+    });
+
+    reportModal.addEventListener('click', (event) => {
+        if (event.target === reportModal) closeReportModal();
+    });
+
+    document.addEventListener('keydown', (event) => {
+        if (event.key === 'Escape' && reportModal.classList.contains('is-open')) {
+            closeReportModal();
+        }
+    });
+
+    reportForm.addEventListener('submit', async (event) => {
+        event.preventDefault();
+        reportSubmit.disabled = true;
+        reportSubmit.textContent = 'Submitting...';
+        reportFeedback.hidden = true;
+
+        try {
+            const response = await fetch('./content-report.php', {
+                method: 'POST',
+                body: new FormData(reportForm),
+                headers: { 'Accept': 'application/json' },
+                credentials: 'same-origin'
+            });
+            const payload = await response.json();
+            if (!response.ok || !payload.ok) {
+                throw new Error(payload.error || 'Unable to submit the report.');
+            }
+            closeReportModal();
+            alert(payload.message);
+        } catch (error) {
+            reportFeedback.textContent = error.message;
+            reportFeedback.hidden = false;
+        } finally {
+            reportSubmit.disabled = false;
+            reportSubmit.textContent = 'Submit Report';
+        }
+    });
 </script>
 
 <script src="./assets/js/answer-replies.js" defer></script>

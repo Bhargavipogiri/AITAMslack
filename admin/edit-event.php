@@ -249,6 +249,39 @@ if ($_SERVER["REQUEST_METHOD"] === "POST") {
                 $eventId
             ]);
 
+            $activity = $pdo->prepare("
+                INSERT INTO admin_activity_logs
+                    (admin_id, module, action_type, target_id, description, old_values, new_values, ip_address)
+                VALUES
+                    (:admin_id, :module, :action_type, :target_id, :description, :old_values, :new_values, :ip_address)
+            ");
+            $activity->execute([
+                ":admin_id" => (int)$_SESSION["admin_id"],
+                ":module" => "events",
+                ":action_type" => "updated",
+                ":target_id" => $eventId,
+                ":description" => "Administrator updated an event: " . $old["event_title"],
+                ":old_values" => json_encode(
+                    [
+                        "event_title" => $event["event_title"],
+                        "category" => $event["category"],
+                        "venue" => $event["venue"],
+                        "is_featured" => (bool)$event["is_featured"]
+                    ],
+                    JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE
+                ),
+                ":new_values" => json_encode(
+                    [
+                        "event_title" => $old["event_title"],
+                        "category" => $old["category"],
+                        "venue" => $old["venue"],
+                        "is_featured" => (bool)$old["is_featured"]
+                    ],
+                    JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE
+                ),
+                ":ip_address" => $_SERVER["REMOTE_ADDR"] ?? null
+            ]);
+
             $pdo->commit();
 
             // Delete previous image after successful update
@@ -272,6 +305,8 @@ if ($_SERVER["REQUEST_METHOD"] === "POST") {
             if ($pdo->inTransaction()) {
                 $pdo->rollBack();
             }
+
+            error_log("Edit Event Error: " . $error->getMessage());
 
             // Remove newly uploaded image if update failed
             if (

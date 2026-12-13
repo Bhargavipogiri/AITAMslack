@@ -29,6 +29,7 @@ try {
                    AND a.publication_status = 'APPROVED') AS reply_count
          FROM questions q
          WHERE q.user_id = :user_id
+           AND q.publication_status = 'APPROVED'
          ORDER BY q.created_at DESC, q.id DESC"
     );
     $questionStmt->execute([':user_id' => (int)$_SESSION['user_id']]);
@@ -40,6 +41,8 @@ try {
          FROM answers a
          INNER JOIN questions q ON q.id = a.question_id
          WHERE a.user_id = :user_id
+           AND a.publication_status = 'APPROVED'
+           AND q.publication_status = 'APPROVED'
          ORDER BY a.created_at DESC, a.id DESC"
     );
     $answerStmt->execute([':user_id' => (int)$_SESSION['user_id']]);
@@ -59,6 +62,7 @@ try {
                     created_at
              FROM questions
              WHERE user_id = :question_user_id
+               AND publication_status = 'APPROVED'
              UNION ALL
              SELECT 'Answer' AS activity_type,
                     q.question_title AS title,
@@ -66,6 +70,8 @@ try {
              FROM answers a
              INNER JOIN questions q ON q.id = a.question_id
              WHERE a.user_id = :answer_user_id
+               AND a.publication_status = 'APPROVED'
+               AND q.publication_status = 'APPROVED'
          ) AS user_activity
          ORDER BY created_at DESC
          LIMIT 8"

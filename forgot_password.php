@@ -1,5 +1,5 @@
 <?php
-session_start();
+require_once __DIR__ . '/includes/bootstrap.php';
 
 if (isset($_SESSION['user_id'])) {
     header('Location: index.php');
@@ -12,15 +12,25 @@ if (empty($_SESSION['csrf_token'])) {
 
 // Allow resetting back to Step 1 if user clicks "Change email"
 if (isset($_GET['reset'])) {
-    unset($_SESSION['fp_step'], $_SESSION['fp_email'], $_SESSION['fp_masked_email'], $_SESSION['fp_otp_hash'], $_SESSION['fp_verified'], $_SESSION['fp_dev_otp']);
+    unset(
+        $_SESSION['fp_step'],
+        $_SESSION['fp_email'],
+        $_SESSION['fp_masked_email'],
+        $_SESSION['fp_otp_hash'],
+        $_SESSION['fp_otp_expires'],
+        $_SESSION['fp_verified'],
+        $_SESSION['fp_dev_otp']
+    );
     header('Location: forgot_password.php');
     exit;
 }
 
-$step         = $_SESSION['fp_step'] ?? 'enter_email';
-$masked_email = $_SESSION['fp_masked_email'] ?? 'j**********@gmail.com';
-$error_msg    = $_SESSION['fp_error'] ?? '';
-$dev_otp      = $_SESSION['fp_dev_otp'] ?? '';
+$step          = $_SESSION['fp_step'] ?? 'enter_email';
+$masked_email  = $_SESSION['fp_masked_email'] ?? 'j**********@gmail.com';
+$error_msg     = $_SESSION['fp_error'] ?? '';
+$dev_otp       = $_SESSION['fp_dev_otp'] ?? '';
+$otp_expires   = (int)($_SESSION['fp_otp_expires'] ?? 0);
+$remaining_sec = $step === 'verify_otp' ? max(0, $otp_expires - time()) : 0;
 unset($_SESSION['fp_error']);
 ?>
 <!DOCTYPE html>
@@ -57,7 +67,7 @@ unset($_SESSION['fp_error']);
           </div>
           <div class="glass-pill-item">
             <div class="glass-pill-icon">2</div>
-            <span>Verify 6-digit OTP code</span>
+            <span>Verify 6-digit OTP within 1 min</span>
           </div>
           <div class="glass-pill-item">
             <div class="glass-pill-icon gold">3</div>
@@ -80,7 +90,7 @@ unset($_SESSION['fp_error']);
             <div class="alert-banner alert-info-dev show">
               <span>
                 <strong>Local XAMPP Test OTP:</strong> <?php echo htmlspecialchars($dev_otp); ?>
-                Real Gmail delivery activates after configuring <code>config/mail_config.php</code>.
+                Real Gmail delivery activates after configuring <code>config/apps_script_mail.php</code>.
               </span>
             </div>
           <?php endif; ?>
@@ -124,7 +134,7 @@ unset($_SESSION['fp_error']);
 
           <?php elseif ($step === 'verify_otp'): ?>
             <!-- ==========================================
-                 STEP 2: 6 EMPTY BOXES + VERIFY OTP BUTTON
+                 STEP 2: 6 EMPTY BOXES + 1-MIN TIMER + VERIFY
                  ========================================== -->
             <div class="card-header-flex">
               <div class="card-avatar-badge">
@@ -138,8 +148,15 @@ unset($_SESSION['fp_error']);
               </div>
             </div>
 
-            <div style="margin-bottom: 0.5rem;">
+            <div style="display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 0.75rem; flex-wrap: wrap;">
               <span class="masked-email-badge"><?php echo htmlspecialchars($masked_email); ?></span>
+              <span
+                id="otpTimerBadge"
+                data-remaining="<?php echo $remaining_sec; ?>"
+                style="font-size: 0.82rem; font-weight: 600; padding: 4px 10px; border-radius: 999px; background: <?php echo $remaining_sec > 0 ? '#EAF2F9' : '#FEE2E2'; ?>; color: <?php echo $remaining_sec > 0 ? '#1C4D8D' : '#B91C1C'; ?>;"
+              >
+                <?php echo $remaining_sec > 0 ? sprintf('Expires in 00:%02d', $remaining_sec) : 'OTP Expired'; ?>
+              </span>
             </div>
 
             <form id="otpForm" action="auth/forgot_password_process.php" method="POST">
@@ -148,20 +165,39 @@ unset($_SESSION['fp_error']);
 
               <!-- 6 Empty OTP Digit Boxes -->
               <div class="otp-grid" id="otpGrid">
-                <input type="text" name="otp[]" class="otp-box" maxlength="1" inputmode="numeric" pattern="[0-9]" autocomplete="one-time-code" required />
-                <input type="text" name="otp[]" class="otp-box" maxlength="1" inputmode="numeric" pattern="[0-9]" required />
-                <input type="text" name="otp[]" class="otp-box" maxlength="1" inputmode="numeric" pattern="[0-9]" required />
-                <input type="text" name="otp[]" class="otp-box" maxlength="1" inputmode="numeric" pattern="[0-9]" required />
-                <input type="text" name="otp[]" class="otp-box" maxlength="1" inputmode="numeric" pattern="[0-9]" required />
-                <input type="text" name="otp[]" class="otp-box" maxlength="1" inputmode="numeric" pattern="[0-9]" required />
+                <input type="text" name="otp[]" class="otp-box" maxlength="1" inputmode="numeric" pattern="[0-9]" autocomplete="one-time-code" <?php echo $remaining_sec === 0 ? 'disabled' : ''; ?> required />
+                <input type="text" name="otp[]" class="otp-box" maxlength="1" inputmode="numeric" pattern="[0-9]" <?php echo $remaining_sec === 0 ? 'disabled' : ''; ?> required />
+                <input type="text" name="otp[]" class="otp-box" maxlength="1" inputmode="numeric" pattern="[0-9]" <?php echo $remaining_sec === 0 ? 'disabled' : ''; ?> required />
+                <input type="text" name="otp[]" class="otp-box" maxlength="1" inputmode="numeric" pattern="[0-9]" <?php echo $remaining_sec === 0 ? 'disabled' : ''; ?> required />
+                <input type="text" name="otp[]" class="otp-box" maxlength="1" inputmode="numeric" pattern="[0-9]" <?php echo $remaining_sec === 0 ? 'disabled' : ''; ?> required />
+                <input type="text" name="otp[]" class="otp-box" maxlength="1" inputmode="numeric" pattern="[0-9]" <?php echo $remaining_sec === 0 ? 'disabled' : ''; ?> required />
               </div>
+
+              <p id="otpExpiredNotice" style="display: <?php echo $remaining_sec === 0 ? 'block' : 'none'; ?>; color: #B91C1C; font-size: 0.85rem; margin: 0.5rem 0 0;">
+                Time expired! Click <strong>Resend OTP</strong> to receive a new 6-digit code.
+              </p>
 
               <div class="otp-meta-row">
                 <a href="forgot_password.php?reset=1" class="forgot-link">&larr; Change email</a>
-                <button type="submit" form="resendForm" class="btn-link-inline">Resend OTP</button>
+                <button
+                  type="submit"
+                  form="resendForm"
+                  id="resendOtpBtn"
+                  class="btn-link-inline"
+                  <?php echo $remaining_sec > 0 ? 'disabled style="opacity:0.5; cursor:not-allowed;"' : ''; ?>
+                >
+                  <?php echo $remaining_sec > 0 ? sprintf('Resend OTP (00:%02d)', $remaining_sec) : 'Resend OTP'; ?>
+                </button>
               </div>
 
-              <button type="submit" class="btn-submit-primary">Verify OTP &rarr;</button>
+              <button
+                type="submit"
+                id="verifyOtpBtn"
+                class="btn-submit-primary"
+                <?php echo $remaining_sec === 0 ? 'disabled style="opacity:0.55; cursor:not-allowed;"' : ''; ?>
+              >
+                Verify OTP &rarr;
+              </button>
             </form>
 
             <!-- Hidden Resend Form -->
@@ -247,10 +283,12 @@ unset($_SESSION['fp_error']);
   // 1. 6-Box OTP Auto-Advance, Backspace & Paste Handler
   const otpBoxes = document.querySelectorAll('.otp-box');
   if (otpBoxes.length) {
-    otpBoxes[0].focus();
+    if (!otpBoxes[0].disabled) {
+      otpBoxes[0].focus();
+    }
 
     otpBoxes.forEach((box, idx) => {
-      box.addEventListener('input', (e) => {
+      box.addEventListener('input', () => {
         box.value = box.value.replace(/[^0-9]/g, '').slice(0, 1);
         if (box.value && idx < otpBoxes.length - 1) {
           otpBoxes[idx + 1].focus();
@@ -278,6 +316,63 @@ unset($_SESSION['fp_error']);
         if (nextFocus) nextFocus.focus();
       });
     });
+  }
+
+  // 1b. 1-Minute OTP Countdown Timer & Resend Toggle
+  const timerBadge = document.getElementById('otpTimerBadge');
+  const resendBtn = document.getElementById('resendOtpBtn');
+  const verifyBtn = document.getElementById('verifyOtpBtn');
+  const expiredNotice = document.getElementById('otpExpiredNotice');
+
+  if (timerBadge && resendBtn && verifyBtn) {
+    let secondsLeft = parseInt(timerBadge.dataset.remaining || '0', 10);
+
+    const formatMMSS = (sec) => {
+      const mins = String(Math.floor(sec / 60)).padStart(2, '0');
+      const secs = String(sec % 60).padStart(2, '0');
+      return `${mins}:${secs}`;
+    };
+
+    const applyExpiredState = () => {
+      timerBadge.textContent = 'OTP Expired';
+      timerBadge.style.background = '#FEE2E2';
+      timerBadge.style.color = '#B91C1C';
+
+      otpBoxes.forEach((box) => {
+        box.value = '';
+        box.disabled = true;
+      });
+
+      verifyBtn.disabled = true;
+      verifyBtn.style.opacity = '0.55';
+      verifyBtn.style.cursor = 'not-allowed';
+
+      resendBtn.disabled = false;
+      resendBtn.style.opacity = '1';
+      resendBtn.style.cursor = 'pointer';
+      resendBtn.textContent = 'Resend OTP';
+
+      if (expiredNotice) {
+        expiredNotice.style.display = 'block';
+      }
+    };
+
+    if (secondsLeft <= 0) {
+      applyExpiredState();
+    } else {
+      const countdownInterval = setInterval(() => {
+        secondsLeft -= 1;
+
+        if (secondsLeft <= 0) {
+          clearInterval(countdownInterval);
+          applyExpiredState();
+        } else {
+          const formatted = formatMMSS(secondsLeft);
+          timerBadge.textContent = `Expires in ${formatted}`;
+          resendBtn.textContent = `Resend OTP (${formatted})`;
+        }
+      }, 1000);
+    }
   }
 
   // 2. Password Visibility Toggle

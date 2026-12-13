@@ -82,15 +82,69 @@ if ($_SERVER["REQUEST_METHOD"] === "POST") {
                 $stmt = $pdo->prepare($sql);
                 $pdo->beginTransaction();
                 try {
+                    $previousSettings = [];
+                    $previousSettingsStmt = $pdo->query(
+                        "SELECT setting_key, setting_value
+                         FROM platform_settings
+                         WHERE setting_key IN (
+                            'platform_name',
+                            'platform_description',
+                            'support_email',
+                            'allow_registration'
+                         )"
+                    );
+                    foreach ($previousSettingsStmt->fetchAll(PDO::FETCH_ASSOC) as $row) {
+                        $previousSettings[$row["setting_key"]] = $row["setting_value"];
+                    }
+
                     foreach ($settings as $key => $value) {
                         $stmt->execute([
                             ":setting_key" => $key,
                             ":setting_value" => $value
                         ]);
                     }
+
+                    $oldChangedSettings = [];
+                    $newChangedSettings = [];
+                    foreach ($settings as $key => $value) {
+                        if (
+                            !array_key_exists($key, $previousSettings) ||
+                            $previousSettings[$key] !== $value
+                        ) {
+                            $oldChangedSettings[$key] = $previousSettings[$key] ?? null;
+                            $newChangedSettings[$key] = $value;
+                        }
+                    }
+
+                    if ($newChangedSettings !== []) {
+                        $activity = $pdo->prepare(
+                            "INSERT INTO admin_activity_logs
+                                (admin_id, module, action_type, description, old_values, new_values, ip_address)
+                             VALUES
+                                (:admin_id, :module, :action_type, :description, :old_values, :new_values, :ip_address)"
+                        );
+                        $activity->execute([
+                            ":admin_id" => (int)$_SESSION["admin_id"],
+                            ":module" => "platform_settings",
+                            ":action_type" => "updated",
+                            ":description" => "Administrator updated platform settings",
+                            ":old_values" => json_encode(
+                                $oldChangedSettings,
+                                JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE
+                            ),
+                            ":new_values" => json_encode(
+                                $newChangedSettings,
+                                JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE
+                            ),
+                            ":ip_address" => $_SERVER["REMOTE_ADDR"] ?? null
+                        ]);
+                    }
+
                     $pdo->commit();
                 } catch (Throwable $transactionError) {
-                    $pdo->rollBack();
+                    if ($pdo->inTransaction()) {
+                        $pdo->rollBack();
+                    }
                     throw $transactionError;
                 }
 
@@ -116,27 +170,78 @@ if ($_SERVER["REQUEST_METHOD"] === "POST") {
                 $stmt = $pdo->prepare($sql);
                 $pdo->beginTransaction();
                 try {
+                    $previousNotifications = [];
+                    $previousNotificationsStmt = $pdo->query(
+                        "SELECT notification_key, is_enabled
+                         FROM notification_preferences
+                         WHERE notification_key IN (
+                            'new_user_registration',
+                            'reported_questions',
+                            'reported_answers',
+                            'new_questions_answers'
+                         )"
+                    );
+                    foreach ($previousNotificationsStmt->fetchAll(PDO::FETCH_ASSOC) as $row) {
+                        $previousNotifications[$row["notification_key"]] = (int)$row["is_enabled"];
+                    }
+
+                    $oldChangedNotifications = [];
+                    $newChangedNotifications = [];
                     foreach ($notificationKeys as $key) {
                         $enabled = isset($selectedNotifications[$key]) ? 1 : 0;
+                        if (
+                            !array_key_exists($key, $previousNotifications) ||
+                            $previousNotifications[$key] !== $enabled
+                        ) {
+                            $oldChangedNotifications[$key] = $previousNotifications[$key] ?? null;
+                            $newChangedNotifications[$key] = $enabled;
+                        }
                         $stmt->execute([
                             ":notification_key" => $key,
                             ":is_enabled" => $enabled
                         ]);
                     }
+
+                    if ($newChangedNotifications !== []) {
+                        $activity = $pdo->prepare(
+                            "INSERT INTO admin_activity_logs
+                                (admin_id, module, action_type, description, old_values, new_values, ip_address)
+                             VALUES
+                                (:admin_id, :module, :action_type, :description, :old_values, :new_values, :ip_address)"
+                        );
+                        $activity->execute([
+                            ":admin_id" => (int)$_SESSION["admin_id"],
+                            ":module" => "notification_preferences",
+                            ":action_type" => "updated",
+                            ":description" => "Administrator updated notification preferences",
+                            ":old_values" => json_encode(
+                                $oldChangedNotifications,
+                                JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE
+                            ),
+                            ":new_values" => json_encode(
+                                $newChangedNotifications,
+                                JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE
+                            ),
+                            ":ip_address" => $_SERVER["REMOTE_ADDR"] ?? null
+                        ]);
+                    }
+
                     $pdo->commit();
                 } catch (Throwable $transactionError) {
-                    $pdo->rollBack();
+                    if ($pdo->inTransaction()) {
+                        $pdo->rollBack();
+                    }
                     throw $transactionError;
                 }
 
                 $message = "Notification preferences updated successfully.";
             }
 
-        } catch (Exception $ex) {
-            $message = $ex->getMessage();
-            $messageType = "danger";
         } catch (PDOException $ex) {
             $message = "Database error. Please try again.";
+            $messageType = "danger";
+        } catch (Exception $ex) {
+            $message = $ex->getMessage();
             $messageType = "danger";
         }
     }

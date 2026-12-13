@@ -695,3 +695,45 @@ $profileImageUrl = user_avatar_url(is_string($profile_image) ? $profile_image : 
     });
 })();
 </script>
+
+<?php if ($is_logged_in): ?>
+<script>
+(() => {
+    let checking = false;
+    const checkSession = async () => {
+        if (checking) {
+            return;
+        }
+
+        checking = true;
+        try {
+            const response = await fetch("/AITAMslack/auth/session_status.php", {
+                credentials: "same-origin",
+                cache: "no-store",
+                headers: { "Accept": "application/json" }
+            });
+
+            if (response.status === 401) {
+                window.location.replace("/AITAMslack/login.php");
+                return;
+            }
+
+            if (!response.ok) {
+                throw new Error(`Session check failed with HTTP ${response.status}.`);
+            }
+        } catch (error) {
+            console.error("Unable to verify the current account session.", error);
+        } finally {
+            checking = false;
+        }
+    };
+
+    window.setInterval(checkSession, 30000);
+    document.addEventListener("visibilitychange", () => {
+        if (!document.hidden) {
+            checkSession();
+        }
+    });
+})();
+</script>
+<?php endif; ?>

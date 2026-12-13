@@ -131,25 +131,6 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 );
             }
 
-            /* COLLEGE CONTENT VALIDATION */
-
-            $validation = validateCollegeContent(
-                $connection,
-                $userId,
-                'question',
-                $selectedCategory,
-                $old['body'],
-                $old['title']
-            );
-
-            error_log('========== COLLEGE VALIDATION RESULT ==========');
-            error_log('RESULT: ' . ($validation['result'] ?? 'missing'));
-            error_log('API STATUS: ' . ($validation['api_status'] ?? 'missing'));
-            error_log('MODEL: ' . ($validation['model'] ?? 'missing'));
-            error_log('CATEGORY: ' . ($validation['category'] ?? 'missing'));
-            error_log('REASON: ' . ($validation['reason'] ?? 'missing'));
-            error_log('===============================================');
-
             /* GROQ MUST VALIDATE THE TITLE AND DESCRIPTION BEFORE SAVING */
 
             if (groqRateLimitAllowed($userId, 'question')) {
@@ -159,99 +140,41 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     [],
                     $selectedCategory
                 );
-
-            } elseif ($needsGroqCheck) {
-
+            } else {
                 $moderation = groqModerationFailure(
                     'question',
                     'rate_limited'
                 );
             }
 
-            /* RELEVANCE FALLBACK */
-
-            if (
-                collegeQuestionCanUseRelevanceFallback(
-                    $validation,
-                    $moderation,
-                    $selectedCategory
-                )
-            ) {
-
-                $validation = collegeValidationResult(
-                    'question',
-                    'RELEVANT_AND_SUPPORTED',
-                    $selectedCategory,
-                    'groq_relevance_fallback',
-                    $moderation['model'] ?? null
-                );
-            }
-
-            /* CATEGORY MATCH CHECK */
-
-            $groqCategoryMismatch =
-                !empty($moderation['ok']) &&
-                !collegeQuestionModerationMatchesCategory(
-                    $moderation,
-                    $selectedCategory
-                );
-
-            /* DEBUG LOGGING */
-
-            error_log('========== QUESTION AI DEBUG ==========');
-            error_log('AI OK: ' . var_export($moderation['ok'] ?? false, true));
-            error_log('API STATUS: ' . ($moderation['api_status'] ?? 'missing'));
-            error_log('AI MODEL: ' . ($moderation['model'] ?? 'missing'));
-            error_log('AI DECISION: ' . ($moderation['moderation']['decision'] ?? 'missing'));
-            error_log('AI REASON: ' . ($moderation['moderation']['reason'] ?? 'missing'));
-            error_log('VALIDATION RESULT: ' . ($validation['result'] ?? 'missing'));
-            error_log('VALIDATION API STATUS: ' . ($validation['api_status'] ?? 'missing'));
-            error_log('CATEGORY: ' . $selectedCategory);
-            error_log('CATEGORY MISMATCH: ' . var_export($groqCategoryMismatch, true));
-            error_log('======================================');
-
-            $questionDecision = questionValidationDecision(
-                $validation,
+            error_log(
+                'Question Grok validation status: ' .
+                ($moderation['api_status'] ?? 'unknown')
+            );
+            $questionDecision = collegeQuestionKnowledgeBaseDecision(
                 $moderation,
                 $selectedCategory
             );
 
-            error_log(
-                'QUESTION VALIDATION: ' .
-                ($questionDecision['result'] ?? 'REVIEW_REQUIRED')
-            );
-            error_log(
-                'QUESTION VALIDATION EXPLANATION: ' .
-                ($questionDecision['explanation'] ?? 'missing')
-            );
-
             /* SAVE ONLY AN EXPLICIT ACCEPT RESULT */
 
-            if (($questionDecision['result'] ?? '') !== 'ACCEPT') {
+            if (($questionDecision['result'] ?? '') === 'UNAVAILABLE') {
+                $errors[] = 'AI validation is temporarily unavailable. Please try again later.';
 
-                if (($questionDecision['result'] ?? '') === 'REJECT') {
-
-                    $errors[] = 'Your question was rejected: ' .
-                        ($questionDecision['explanation'] ?? 'It is not meaningful and relevant to AITAM.');
-
-                } else {
-                    $errors[] = empty($moderation['ok'])
-                        ? 'AI validation could not be completed (' .
-                            ($moderation['api_status'] ?? 'provider_error') .
-                            '). Please try again later.'
-                        : 'Your question could not be confidently validated. Please revise the title and details, then try again. ' .
-                            ($questionDecision['explanation'] ?? '');
-                }
+            } elseif (($questionDecision['result'] ?? '') === 'REJECT') {
+                $errors[] = 'Your question must be clear and related to one of the AITAM categories. ' .
+                    ($questionDecision['explanation'] ?? '');
 
             } else {
 
-                /* PUBLICATION STATUS */
-
-                $publicationStatus = moderationPublicationStatus(
-                    $moderation
+                $publicationStatus = 'APPROVED';
+                $validation = collegeValidationResult(
+                    'question',
+                    'RELEVANT_AND_SUPPORTED',
+                    $selectedCategory,
+                    'groq_knowledge_base',
+                    $moderation['model'] ?? null
                 );
-
-                error_log('FINAL PUBLICATION STATUS: ' . $publicationStatus);
 
                 /* SAVE QUESTION */
 
@@ -344,9 +267,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
                 set_flash(
                     'success',
-                    $publicationStatus === 'APPROVED'
-                        ? 'Your question has been published successfully!'
-                        : 'Your question has been submitted and forwarded to the administrator for review.'
+                    'Your question has been published successfully!'
                 );
 
                 redirect('question-history.php');
@@ -426,12 +347,12 @@ require __DIR__ . '/includes/header.php';
 ?>
 
 <link rel="stylesheet" href="./assets/css/root.css">
-<link rel="stylesheet" href="./assets/css/ask-question.css?v=2">
+<link rel="stylesheet" href="./assets/css/ask-question.css?v=3">
 
 <main id="ask-question-page" class="ask-question-page">
 
     <div class="ask-question-heading">
-        <h1>Ask a Question</h1>
+        <h1 >Ask a Question</h1>
         <p>
             Have a doubt or need help? Share your question with the AITAM
             community and get answers from fellow students.
@@ -593,9 +514,8 @@ require __DIR__ . '/includes/header.php';
                 <div class="aq-category-note">
                     <strong>AI moderation:</strong>
                     After submission, your question is checked for college
-                    relevance, category matching, duplicate content, and
-                    inappropriate content. Questions requiring additional
-                    review are forwarded to the administrator.
+                    relevance, category matching, and appropriate content.
+                    Questions that do not pass validation are not saved.
                 </div>
 
                 <div class="aq-form-actions">

@@ -24,14 +24,77 @@ function redirect(string $location): void
 
 function require_login(): array
 {
+    $userId = $GLOBALS['active_user_id'] ?? null;
+    if (!is_int($userId) || $userId < 1) {
+        redirect('login.php');
+    }
+
+    return ['user_id' => $userId];
+}
+
+function bootstrap_request_expects_json(): bool
+{
+    if (defined('BOOTSTRAP_API_REQUEST') && BOOTSTRAP_API_REQUEST === true) {
+        return true;
+    }
+
+    $accept = strtolower((string)($_SERVER['HTTP_ACCEPT'] ?? ''));
+    $contentType = strtolower((string)($_SERVER['CONTENT_TYPE'] ?? ''));
+    $requestedWith = strtolower((string)($_SERVER['HTTP_X_REQUESTED_WITH'] ?? ''));
+
+    return str_contains($accept, 'application/json')
+        || str_contains($contentType, 'application/json')
+        || $requestedWith === 'xmlhttprequest';
+}
+
+function bootstrap_end_blocked_user_session(): void
+{
+    $_SESSION = [];
+    if (!session_regenerate_id(true)) {
+        throw new RuntimeException('Unable to invalidate the blocked user session.');
+    }
+
+    $message = 'Your account has been suspended. Contact the administrator.';
+    $_SESSION['login_error'] = $message;
+
+    if (bootstrap_request_expects_json()) {
+        http_response_code(401);
+        header('Content-Type: application/json; charset=utf-8');
+        header('Cache-Control: no-store');
+        echo json_encode(
+            ['authenticated' => false, 'blocked' => true, 'message' => $message],
+            JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT
+        );
+        exit;
+    }
+
+    redirect('login.php');
+}
+
+function bootstrap_validate_user_session(): void
+{
+    unset($GLOBALS['active_user_id']);
+
+    $sessionUserId = $_SESSION['user_id'] ?? null;
+    if ($sessionUserId === null) {
+        return;
+    }
+
     $userId = filter_var(
-        $_SESSION['user_id'] ?? null,
+        $sessionUserId,
         FILTER_VALIDATE_INT,
         ['options' => ['min_range' => 1]]
     );
-
     if ($userId === false) {
-        redirect('login.php');
+        unset(
+            $_SESSION['user_id'],
+            $_SESSION['full_name'],
+            $_SESSION['email'],
+            $_SESSION['department'],
+            $_SESSION['role'],
+            $_SESSION['profile_image']
+        );
+        return;
     }
 
     global $pdo;
@@ -41,20 +104,10 @@ function require_login(): array
     $statusStmt->execute([':user_id' => $userId]);
 
     if ($statusStmt->fetchColumn() !== 'active') {
-        unset(
-            $_SESSION['user_id'],
-            $_SESSION['full_name'],
-            $_SESSION['email'],
-            $_SESSION['department'],
-            $_SESSION['role'],
-            $_SESSION['profile_image']
-        );
-        $_SESSION['login_error'] =
-            'Your account has been suspended. Contact the administrator.';
-        redirect('login.php');
+        bootstrap_end_blocked_user_session();
     }
 
-    return ['user_id' => $userId];
+    $GLOBALS['active_user_id'] = $userId;
 }
 
 function csrf_token(): string
@@ -140,3 +193,5 @@ function set_flash(string $type, string $message): void
 {
     $_SESSION['flash'][$type] = $message;
 }
+
+bootstrap_validate_user_session();
