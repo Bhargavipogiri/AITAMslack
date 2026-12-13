@@ -155,7 +155,49 @@ require_once __DIR__ . '/includes/bootstrap.php';
                 font-size: 18px;
             }
         }
+        /* =====================================
+   DARK MODE - TERMS AND CONDITIONS
+===================================== */
 
+[data-theme="dark"] .terms-content {
+    background: #172B45 !important;
+    border-color: #334B66 !important;
+    box-shadow: 0 4px 15px rgba(0, 0, 0, 0.2);
+}
+
+/* Section headings */
+[data-theme="dark"] .terms-section h2 {
+    color: #F1F5F9 !important;
+}
+
+/* Paragraph text */
+[data-theme="dark"] .terms-section p {
+    color: #CBD5E1 !important;
+}
+
+/* Bullet point text */
+[data-theme="dark"] .terms-section ul,
+[data-theme="dark"] .terms-section li {
+    color: #CBD5E1 !important;
+}
+
+/* Contact box */
+[data-theme="dark"] .terms-contact {
+    background: #223B59 !important;
+    border-left-color: #4988C4 !important;
+}
+
+[data-theme="dark"] .terms-contact h2 {
+    color: #F1F5F9 !important;
+}
+
+[data-theme="dark"] .terms-contact p {
+    color: #CBD5E1 !important;
+}
+/* DARK MODE - TERMS PAGE TITLE */
+[data-theme="dark"] .terms-header h1 {
+    color: #FFFFFF !important;
+}
     </style>
 
 </head>
