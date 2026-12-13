@@ -24,6 +24,18 @@ if (!in_array($status, $allowedStatuses, true)) {
     $status = 'APPROVED';
 }
 
+$page = filter_var($_GET['page'] ?? null, FILTER_VALIDATE_INT);
+$page = ($page && $page > 0) ? $page : 1;
+
+$allowedPageSizes = [10, 25, 50, 100];
+$requestedPageSize = filter_var(
+    $_GET['per_page'] ?? null,
+    FILTER_VALIDATE_INT
+);
+$perPage = in_array($requestedPageSize, $allowedPageSizes, true)
+    ? $requestedPageSize
+    : 10;
+
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     $replyId = filter_var(
         $_POST['reply_id'] ?? null,
@@ -129,7 +141,11 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         }
     }
 
-    header('Location: replies.php?status=' . rawurlencode($status));
+    header('Location: replies.php?' . http_build_query([
+        'status' => $status,
+        'page' => $page,
+        'per_page' => $perPage
+    ]));
     exit;
 }
 
@@ -145,6 +161,20 @@ if ($status === 'DELETED') {
 }
 
 $whereSql = 'WHERE ' . implode(' AND ', $conditions);
+
+$countStatement = $pdo->prepare(
+    "SELECT COUNT(*)
+     FROM answer_replies r
+     JOIN users u ON u.user_id = r.user_id
+     JOIN answers a ON a.id = r.answer_id
+     JOIN questions q ON q.id = a.question_id
+     $whereSql"
+);
+$countStatement->execute($params);
+$totalReplies = (int)$countStatement->fetchColumn();
+$totalPages = max(1, (int)ceil($totalReplies / $perPage));
+$page = min($page, $totalPages);
+$offset = ($page - 1) * $perPage;
 
 $statement = $pdo->prepare(
     "SELECT
@@ -165,7 +195,7 @@ $statement = $pdo->prepare(
      JOIN questions q ON q.id = a.question_id
      $whereSql
      ORDER BY r.created_at DESC, r.id DESC
-     LIMIT 300"
+     LIMIT $perPage OFFSET $offset"
 );
 $statement->execute($params);
 $replies = $statement->fetchAll(PDO::FETCH_ASSOC);
@@ -181,6 +211,20 @@ $replies = $statement->fetchAll(PDO::FETCH_ASSOC);
     <link href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.3/font/bootstrap-icons.min.css" rel="stylesheet">
     <link rel="stylesheet" href="../assets/css/root.css">
     <link rel="stylesheet" href="../assets/css/admin.css">
+    <style>
+        .admin-pagination { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:14px; padding:14px 18px; margin:0 0 18px; border:1px solid #e5e7eb; border-radius:0 0 10px 10px; background:#fff; box-shadow:0 4px 12px rgba(15,23,42,.06); }
+        .admin-pagination-left, .admin-page-controls, .admin-pagination-size { display:flex; align-items:center; gap:10px; }
+        .admin-pagination-left { flex-wrap:wrap; color:#475569; font-size:.9rem; }
+        .admin-pagination-size { margin:0; font-weight:600; white-space:nowrap; }
+        .admin-pagination-size select { min-width:72px; padding:6px 28px 6px 10px; border:1px solid #cbd5e1; border-radius:6px; background:#fff; color:#1e293b; }
+        .admin-pagination-summary { white-space:nowrap; }
+        .admin-page-controls { justify-content:flex-end; gap:7px; }
+        .admin-pagination-link { display:inline-flex; min-width:40px; min-height:36px; align-items:center; justify-content:center; padding:6px 12px; border:1px solid #dbe2ea; border-radius:6px; background:#fff; color:#334155; font-size:.9rem; font-weight:600; text-decoration:none; }
+        .admin-pagination-link:hover { border-color:#94a3b8; color:#0f172a; }
+        .admin-pagination-link.is-current { border-color:#2563eb; background:#2563eb; color:#fff; }
+        .admin-pagination-link.is-disabled { background:#f8fafc; color:#94a3b8; cursor:not-allowed; opacity:.7; }
+        @media (max-width:575.98px) { .admin-pagination { align-items:stretch; padding:12px; } .admin-pagination-left { align-items:flex-start; flex-direction:column; gap:8px; } .admin-pagination-summary { white-space:normal; } .admin-page-controls { justify-content:space-between; } }
+    </style>
 </head>
 <body>
 <?php include 'includes/sidebar.php'; ?>
@@ -207,6 +251,7 @@ $replies = $statement->fetchAll(PDO::FETCH_ASSOC);
                     </option>
                 <?php endforeach; ?>
             </select>
+            <input type="hidden" name="per_page" value="<?= e($perPage) ?>">
             <button type="submit" class="btn btn-primary">Filter</button>
         </form>
 
@@ -294,6 +339,50 @@ $replies = $statement->fetchAll(PDO::FETCH_ASSOC);
                 <?php endif; ?>
                 </tbody>
             </table>
+        </div>
+
+        <div class="admin-pagination">
+            <div class="admin-pagination-left">
+                <form method="GET" class="admin-pagination-size">
+                    <input type="hidden" name="status" value="<?= e($status) ?>">
+                    <label for="repliesPerPage">Rows per page:</label>
+                    <select id="repliesPerPage" name="per_page" onchange="this.form.submit()">
+                        <?php foreach ($allowedPageSizes as $pageSize): ?>
+                            <option value="<?= e($pageSize) ?>" <?= $perPage === $pageSize ? 'selected' : '' ?>>
+                                <?= e($pageSize) ?>
+                            </option>
+                        <?php endforeach; ?>
+                    </select>
+                </form>
+                <span class="admin-pagination-summary">
+                    Showing <?= $totalReplies > 0 ? e($offset + 1) : 0 ?>
+                    to <?= e(min($offset + $perPage, $totalReplies)) ?>
+                    of <?= e($totalReplies) ?> entries
+                </span>
+            </div>
+            <nav class="admin-page-controls" aria-label="Reply table pagination">
+                <?php if ($page > 1): ?>
+                    <a class="admin-pagination-link" href="?<?= e(http_build_query([
+                        'status' => $status,
+                        'per_page' => $perPage,
+                        'page' => $page - 1
+                    ])) ?>">Previous</a>
+                <?php else: ?>
+                    <span class="admin-pagination-link is-disabled" aria-disabled="true">Previous</span>
+                <?php endif; ?>
+                <span class="admin-pagination-link is-current" aria-current="page">
+                    <?= e($page) ?> / <?= e($totalPages) ?>
+                </span>
+                <?php if ($page < $totalPages): ?>
+                    <a class="admin-pagination-link" href="?<?= e(http_build_query([
+                        'status' => $status,
+                        'per_page' => $perPage,
+                        'page' => $page + 1
+                    ])) ?>">Next</a>
+                <?php else: ?>
+                    <span class="admin-pagination-link is-disabled" aria-disabled="true">Next</span>
+                <?php endif; ?>
+            </nav>
         </div>
     </main>
 </div>

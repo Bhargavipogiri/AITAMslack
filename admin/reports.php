@@ -5,6 +5,7 @@ require_once __DIR__ . '/includes/auth.php';
 require_admin();
 
 require_once __DIR__ . '/includes/db.php';
+require_once __DIR__ . '/includes/user-restrictions.php';
 
 /* =========================================
    HELPER FUNCTION
@@ -44,16 +45,86 @@ $allowedPriorities = [
 $success = '';
 $error = '';
 
+if (isset($_SESSION['reports_flash_message'])) {
+    $flashMessage = $_SESSION['reports_flash_message'];
+    $flashType = $_SESSION['reports_flash_type'] ?? 'success';
+    unset($_SESSION['reports_flash_message'], $_SESSION['reports_flash_type']);
+
+    if ($flashType === 'success') {
+        $success = (string)$flashMessage;
+    } else {
+        $error = (string)$flashMessage;
+    }
+}
+
 /* =========================================
    UPDATE REPORT
 ========================================= */
 
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
-    $csrfToken = $_POST['csrf_token'] ?? '';
+    $csrfToken = $_POST['csrf_token'] ?? null;
 
-    if (!hash_equals($_SESSION['csrf_token'], $csrfToken)) {
+    if (
+        !is_string($csrfToken) ||
+        !is_string($_SESSION['csrf_token'] ?? null) ||
+        !hash_equals($_SESSION['csrf_token'], $csrfToken)
+    ) {
         die('Invalid request. Please refresh the page.');
+    }
+
+    $action = $_POST['action'] ?? '';
+    if (is_string($action) && in_array($action, ['restrict', 'unrestrict'], true)) {
+        $userIdInput = $_POST['user_id'] ?? null;
+        $userId = is_string($userIdInput)
+            ? filter_var($userIdInput, FILTER_VALIDATE_INT, [
+                'options' => ['min_range' => 1]
+            ])
+            : false;
+
+        if ($userId === false) {
+            $_SESSION['reports_flash_message'] = 'Invalid user ID.';
+            $_SESSION['reports_flash_type'] = 'danger';
+        } else {
+            try {
+                [$updated, $statusMessage] = update_user_restriction(
+                    $pdo,
+                    (int)$userId,
+                    $action === 'restrict'
+                );
+                $_SESSION['reports_flash_message'] = $statusMessage;
+                $_SESSION['reports_flash_type'] = $updated ? 'success' : 'danger';
+            } catch (Throwable $exception) {
+                error_log('Report submitter status update failed: ' . $exception->getMessage());
+                $_SESSION['reports_flash_message'] = 'Unable to update the user account. Please try again.';
+                $_SESSION['reports_flash_type'] = 'danger';
+            }
+        }
+
+        $redirectParams = [];
+        foreach (['search', 'status', 'priority'] as $parameter) {
+            $value = $_POST['return_' . $parameter] ?? null;
+            if (is_string($value) && $value !== '') {
+                $redirectParams[$parameter] = $value;
+            }
+        }
+        foreach (['page', 'per_page'] as $parameter) {
+            $value = filter_var(
+                $_POST['return_' . $parameter] ?? null,
+                FILTER_VALIDATE_INT,
+                ['options' => ['min_range' => 1]]
+            );
+            if ($value !== false) {
+                $redirectParams[$parameter] = $value;
+            }
+        }
+
+        $redirectUrl = 'reports.php';
+        if ($redirectParams !== []) {
+            $redirectUrl .= '?' . http_build_query($redirectParams);
+        }
+        header('Location: ' . $redirectUrl);
+        exit;
     }
 
     $reportId = filter_var(
@@ -1007,6 +1078,7 @@ $reports = $reportsStmt->fetchAll(PDO::FETCH_ASSOC);
                                 'Dismissed' => 'report-dismissed',
                                 default => ''
                             };
+                            $userIsBlocked = (string)$report['user_status'] === 'blocked';
 
                             ?>
 
@@ -1085,12 +1157,15 @@ $reports = $reportsStmt->fetchAll(PDO::FETCH_ASSOC);
                                         </button>
                                         <button
                                             type="button"
-                                            class="restrict-user-btn"
-                                            disabled
-                                            title="This issue report does not identify a reported account"
-                                            aria-label="Restriction unavailable: no reported account is linked to this report"
+                                            class="restrict-user-btn report-restriction-trigger"
+                                            title="<?= $userIsBlocked ? 'Unblock report submitter' : 'Block report submitter' ?>"
+                                            aria-label="<?= $userIsBlocked ? 'Unblock report submitter' : 'Block report submitter' ?>"
+                                            data-user-id="<?= e($report['user_id']) ?>"
+                                            data-name="<?= e($report['full_name']) ?>"
+                                            data-email="<?= e($report['email']) ?>"
+                                            data-status="<?= e($report['user_status']) ?>"
                                         >
-                                            <i class="bi bi-person-slash"></i>
+                                            <i class="bi <?= $userIsBlocked ? 'bi-person-check' : 'bi-person-slash' ?>"></i>
                                         </button>
                                     </div>
                                 </td>
@@ -1193,6 +1268,36 @@ $reports = $reportsStmt->fetchAll(PDO::FETCH_ASSOC);
 
     </main>
 
+</div>
+
+<div class="modal fade" id="reportRestrictionModal" tabindex="-1" aria-labelledby="reportRestrictionTitle" aria-hidden="true">
+    <div class="modal-dialog modal-dialog-centered">
+        <div class="modal-content">
+            <form method="POST" action="reports.php" id="reportRestrictionForm">
+                <div class="modal-header">
+                    <h5 class="modal-title" id="reportRestrictionTitle">Block User</h5>
+                    <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+                </div>
+                <div class="modal-body">
+                    <p class="mb-1"><strong id="reportRestrictionName"></strong></p>
+                    <p class="mb-0" id="reportRestrictionEmail"></p>
+                    <p class="mt-3 mb-0" id="reportRestrictionMessage"></p>
+                </div>
+                <div class="modal-footer">
+                    <input type="hidden" name="csrf_token" value="<?= e($_SESSION['csrf_token']) ?>">
+                    <input type="hidden" name="user_id" id="reportRestrictionUserId">
+                    <input type="hidden" name="action" id="reportRestrictionAction" value="restrict">
+                    <input type="hidden" name="return_search" value="<?= e($search) ?>">
+                    <input type="hidden" name="return_status" value="<?= e($status) ?>">
+                    <input type="hidden" name="return_priority" value="<?= e($priority) ?>">
+                    <input type="hidden" name="return_page" value="<?= e($page) ?>">
+                    <input type="hidden" name="return_per_page" value="<?= e($perPage) ?>">
+                    <button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal">Cancel</button>
+                    <button type="submit" class="btn btn-danger" id="reportRestrictionSubmit">Block User</button>
+                </div>
+            </form>
+        </div>
+    </div>
 </div>
 
 <div class="modal fade" id="reporterDetailsModal" tabindex="-1" aria-labelledby="reporterDetailsTitle" aria-hidden="true">
@@ -1448,6 +1553,49 @@ $reports = $reportsStmt->fetchAll(PDO::FETCH_ASSOC);
 
 const reportModal = document.getElementById('reportModal');
 const reporterDetailsModal = document.getElementById('reporterDetailsModal');
+
+document.addEventListener('DOMContentLoaded', function () {
+    const restrictionModal = document.getElementById('reportRestrictionModal');
+    const restrictionForm = document.getElementById('reportRestrictionForm');
+    const restrictionSubmit = document.getElementById('reportRestrictionSubmit');
+    const restrictionUserId = document.getElementById('reportRestrictionUserId');
+    const restrictionAction = document.getElementById('reportRestrictionAction');
+    const restrictionTitle = document.getElementById('reportRestrictionTitle');
+    const restrictionName = document.getElementById('reportRestrictionName');
+    const restrictionEmail = document.getElementById('reportRestrictionEmail');
+    const restrictionMessage = document.getElementById('reportRestrictionMessage');
+
+    document.querySelectorAll('.report-restriction-trigger').forEach(function (button) {
+        button.addEventListener('click', function () {
+            const restricting = button.dataset.status !== 'blocked';
+
+            restrictionUserId.value = button.dataset.userId || '';
+            restrictionAction.value = restricting ? 'restrict' : 'unrestrict';
+            restrictionTitle.textContent = restricting ? 'Block User' : 'Unblock User';
+            restrictionName.textContent = button.dataset.name || '';
+            restrictionEmail.textContent = button.dataset.email || '';
+            restrictionMessage.textContent = restricting
+                ? "Are you sure you want to block this user's account? The user will no longer be able to access their account."
+                : "Are you sure you want to unblock this user's account?";
+            restrictionSubmit.textContent = restricting ? 'Block User' : 'Unblock User';
+            restrictionSubmit.classList.toggle('btn-danger', restricting);
+            restrictionSubmit.classList.toggle('btn-primary', !restricting);
+            restrictionSubmit.disabled = false;
+
+            bootstrap.Modal.getOrCreateInstance(restrictionModal).show();
+        });
+    });
+
+    restrictionForm.addEventListener('submit', function (event) {
+        if (restrictionSubmit.disabled) {
+            event.preventDefault();
+            return;
+        }
+
+        restrictionSubmit.disabled = true;
+        restrictionSubmit.textContent = 'Processing...';
+    });
+});
 
 document.querySelectorAll('.reporter-details-trigger').forEach(function (button) {
     button.addEventListener('click', function () {
