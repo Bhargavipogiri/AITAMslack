@@ -51,9 +51,22 @@ if ($action === 'send_otp') {
             exit;
         }
 
+        // Prevent resending before the active 60-second timer expires
+        $existingExpiry = (int)($_SESSION['fp_otp_expires'] ?? 0);
+        if (
+            ($_SESSION['fp_step'] ?? '') === 'verify_otp'
+            && ($_SESSION['fp_email'] ?? '') === $user['email']
+            && time() < $existingExpiry
+        ) {
+            $secondsLeft = $existingExpiry - time();
+            $_SESSION['fp_error'] = "Please wait {$secondsLeft}s before requesting a new OTP.";
+            header('Location: ../forgot_password.php');
+            exit;
+        }
+
         unset($_SESSION['fp_error'], $_SESSION['fp_dev_otp']);
 
-        // Generate 6-digit OTP valid for 10 minutes
+        // Generate fresh 6-digit OTP valid for 1 minute (60 seconds)
         $otp = (string) random_int(100000, 999999);
 
         $_SESSION['fp_step']         = 'verify_otp';
@@ -61,7 +74,7 @@ if ($action === 'send_otp') {
         $_SESSION['fp_email']        = $user['email'];
         $_SESSION['fp_masked_email'] = maskEmail($user['email']);
         $_SESSION['fp_otp_hash']     = password_hash($otp, PASSWORD_DEFAULT);
-        $_SESSION['fp_otp_expires']  = time() + 600; // 10 minutes
+        $_SESSION['fp_otp_expires']  = time() + 60; // 1 minute
         $_SESSION['fp_verified']     = false;
 
         $isLocalhost = in_array(
@@ -126,7 +139,7 @@ if ($action === 'verify_otp') {
     }
 
     if (time() > ($_SESSION['fp_otp_expires'] ?? 0)) {
-        $_SESSION['fp_error'] = 'OTP has expired. Please request a new code.';
+        $_SESSION['fp_error'] = 'OTP expired after 1 minute. Click "Resend OTP" to receive a new code.';
         header('Location: ../forgot_password.php');
         exit;
     }
@@ -140,7 +153,7 @@ if ($action === 'verify_otp') {
     // OTP is valid -> unlock Step 3 (Change Password)
     $_SESSION['fp_verified'] = true;
     $_SESSION['fp_step']     = 'reset_password';
-    unset($_SESSION['fp_dev_otp']);
+    unset($_SESSION['fp_dev_otp'], $_SESSION['fp_otp_expires']);
 
     header('Location: ../forgot_password.php');
     exit;

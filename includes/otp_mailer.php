@@ -38,7 +38,7 @@ function sendOtpViaAppsScript(
     $safePurpose = htmlspecialchars($purpose, ENT_QUOTES, 'UTF-8');
 
     $subject = "AITAM Slack - {$purpose} OTP";
-    $plainBody = "Hello {$recipientName}, your AITAM Slack {$purpose} OTP is: {$otpCode} (valid for 10 minutes).";
+    $plainBody = "Hello {$recipientName}, your AITAM Slack {$purpose} OTP is: {$otpCode} (valid for 1 minute).";
 
     $htmlBody = "
         <div style='font-family: Inter, Arial, sans-serif; max-width: 480px; margin: auto; padding: 24px; border: 1px solid #DCE6EF; border-radius: 12px; background: #FFFFFF;'>
@@ -48,9 +48,10 @@ function sendOtpViaAppsScript(
             <div style='font-size: 28px; font-weight: 700; letter-spacing: 8px; color: #1C4D8D; background: #EAF2F9; padding: 14px; text-align: center; border-radius: 8px; margin: 18px 0;'>
                 {$safeOtp}
             </div>
-            <p style='color: #64748B; font-size: 12px; margin-bottom: 0;'>This code expires in 10 minutes. If you did not request this, you can safely ignore this email.</p>
+            <p style='color: #64748B; font-size: 12px; margin-bottom: 0;'>This code expires in 1 minute. If you did not request this, you can safely ignore this email.</p>
         </div>
     ";
+
 
     $payload = json_encode([
         'secret'    => $secret,
