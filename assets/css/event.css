@@ -1518,3 +1518,7 @@ body.modal-open {
     display: none !important;
     content: none !important;
 }
+.card-arrow,
+.details-button {
+    text-decoration: none;
+}

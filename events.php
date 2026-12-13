@@ -112,11 +112,11 @@ function renderEventCard($event) {
                 </div>
             </div>
 
-            <button class="card-arrow"
-                onclick="openEvent(this.closest('.event-card'))"
-                aria-label="View <?= e($event['event_title']) ?> details">
-                <i data-lucide="arrow-up-right"></i>
-            </button>
+            <a href="event-details.php?id=<?= (int)$event['event_id'] ?>"
+   class="card-arrow"
+   aria-label="View <?= e($event['event_title']) ?> details">
+    <i data-lucide="arrow-up-right"></i>
+</a>
         </div>
     </article>
     <?php
@@ -346,11 +346,11 @@ try {
 
                         </div>
 
-                        <button class="details-button"
-                            onclick="openEvent(this.closest('.featured-card'))">
-                            Explore Event
-                            <i data-lucide="arrow-up-right"></i>
-                        </button>
+                        <a href="event-details.php?id=<?= (int)$featuredEvent['event_id'] ?>"
+   class="details-button">
+    Explore Event
+    <i data-lucide="arrow-up-right"></i>
+</a>
 
                     </div>
                 </div>

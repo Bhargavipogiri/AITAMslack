@@ -1,0 +1,255 @@
+
+* {
+    margin: 0;
+    padding: 0;
+    box-sizing: border-box;
+}
+
+.event-details-page {
+    min-height: 80vh;
+    padding: 55px 20px 80px;
+    background: #F7FAFE;
+    color: #172B45;
+}
+
+.details-container {
+    width: 100%;
+    max-width: 1000px;
+    margin: 0 auto;
+}
+
+/* Back button */
+.back-button {
+    display: inline-flex;
+    align-items: center;
+    gap: 9px;
+    color: #1C4D8D;
+    text-decoration: none;
+    font-weight: 600;
+    margin-bottom: 35px;
+    transition: 0.3s ease;
+}
+
+.back-button:hover {
+    color: #0F2854;
+    transform: translateX(-4px);
+}
+
+/* Category */
+.details-category {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    padding: 9px 16px;
+    border-radius: 30px;
+    background: #BDE8F5;
+    color: #0F2854;
+    font-size: 13px;
+    font-weight: 700;
+    text-transform: uppercase;
+    margin-bottom: 18px;
+}
+
+/* Title */
+.details-container h1 {
+    color: #0F2854;
+    font-size: clamp(30px, 5vw, 44px);
+    line-height: 1.2;
+    margin-bottom: 30px;
+}
+
+/* Event image */
+.details-image {
+    width: 100%;
+    height: 420px;
+    overflow: hidden;
+    border-radius: 20px;
+    margin-bottom: 40px;
+    background: #EEF3F8;
+}
+
+.details-image img {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+}
+
+/* Information sections */
+.details-information,
+.details-description {
+    background: #FFFFFF;
+    padding: 30px;
+    border: 1px solid #D9E3ED;
+    border-radius: 18px;
+    margin-bottom: 25px;
+}
+
+.details-information h2,
+.details-description h2 {
+    color: #0F2854;
+    font-size: 23px;
+    margin-bottom: 25px;
+}
+
+/* Event metadata */
+.details-meta {
+    display: grid;
+    grid-template-columns: repeat(2, 1fr);
+    gap: 25px;
+}
+
+.detail-item {
+    display: flex;
+    align-items: flex-start;
+    gap: 15px;
+}
+
+.detail-item > i {
+    width: 43px;
+    height: 43px;
+    padding: 11px;
+    color: #1C4D8D;
+    background: #EEF3F8;
+    border-radius: 12px;
+    flex-shrink: 0;
+}
+
+.detail-item span {
+    color: #64748B;
+    font-size: 13px;
+}
+
+.detail-item p {
+    color: #172B45;
+    font-weight: 600;
+    margin-top: 5px;
+    overflow-wrap: anywhere;
+}
+
+/* Description */
+.details-description p {
+    color: #475569;
+    font-size: 16px;
+    line-height: 1.8;
+    white-space: normal;
+    overflow-wrap: anywhere;
+}
+
+/* Note */
+.details-note {
+    display: flex;
+    align-items: flex-start;
+    gap: 12px;
+    padding: 20px;
+    border-radius: 14px;
+    background: #EEF3F8;
+    color: #334155;
+    line-height: 1.6;
+}
+
+.details-note i {
+    color: #1C4D8D;
+    flex-shrink: 0;
+    margin-top: 2px;
+}
+
+/* Responsive */
+@media (max-width: 650px) {
+
+    .event-details-page {
+        padding: 35px 16px 55px;
+    }
+
+    .details-image {
+        height: 250px;
+    }
+
+    .details-information,
+    .details-description {
+        padding: 22px;
+    }
+
+    .details-meta {
+        grid-template-columns: 1fr;
+        gap: 22px;
+    }
+}
+/* SIDE-BY-SIDE EVENT DETAILS */
+
+.event-details-layout {
+    display: grid;
+    grid-template-columns: 0.9fr 1.1fr;
+    gap: 35px;
+    align-items: start;
+}
+
+/* LEFT POSTER */
+
+.details-image {
+    width: 100%;
+    height: 550px;
+    overflow: hidden;
+    border-radius: 20px;
+    background: #EEF3F8;
+    margin-bottom: 0;
+}
+
+.details-image img {
+    width: 100%;
+    height: 100%;
+    object-fit: contain;
+    display: block;
+}
+
+.no-event-image {
+    width: 100%;
+    height: 100%;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 12px;
+    color: #1C4D8D;
+}
+
+/* RIGHT INFORMATION */
+
+.details-content {
+    min-width: 0;
+}
+
+.details-content h1 {
+    color: #0F2854;
+    font-size: clamp(26px, 3vw, 38px);
+    line-height: 1.25;
+    margin-bottom: 25px;
+}
+
+.details-content .details-information,
+.details-content .details-description {
+    padding: 25px;
+}
+
+.details-content .details-meta {
+    grid-template-columns: 1fr;
+    gap: 22px;
+}
+
+/* RESPONSIVE DESIGN */
+
+@media (max-width: 750px) {
+    .event-details-layout {
+        grid-template-columns: 1fr;
+        gap: 25px;
+    }
+
+    .details-image {
+        height: 400px;
+    }
+}
+
+@media (max-width: 480px) {
+    .details-image {
+        height: 300px;
+    }
+}
