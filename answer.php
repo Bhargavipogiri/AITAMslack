@@ -586,10 +586,7 @@ try {
             a.answer_text,
             a.created_at,
             a.publication_status,
-<<<<<<< HEAD
             {$replyCountSelect}
-=======
->>>>>>> 9e55fc0622e8668ed6144daca3bcc665e3c1a51c
             u.full_name AS author_name,
             u.department AS author_department
          FROM answers a
@@ -1693,7 +1690,6 @@ body[data-theme="dark"] .page-btn.active {
 
                                 </div>
 
-<<<<<<< HEAD
                                 <?php if ($answerRepliesAvailable): ?>
                                     <div class="answer-actions">
                                         <button
@@ -1710,32 +1706,6 @@ body[data-theme="dark"] .page-btn.active {
                                             ><?= e($answer['reply_count']) ?></span>
                                         </button>
                                     </div>
-=======
-                                <div class="answer-actions">
-                                    <button
-                                        type="button"
-                                        class="reply-toggle"
-                                        data-action="toggle-replies"
-                                        aria-expanded="false"
-                                        aria-controls="reply-thread-<?= e($answer['id']) ?>"
-                                    >
-                                        Reply
-                                        <span
-                                            class="reply-count"
-                                            data-reply-count
-                                        ><?= e($answer['reply_count']) ?></span>
-                                    </button>
-                                    <button
-                                        type="button"
-                                        class="report-content-btn"
-                                        data-report-content="answer"
-                                        data-report-id="<?= e((string)$answer['id']) ?>"
-                                    >
-                                        <i class="bi bi-flag" aria-hidden="true"></i>
-                                        Report
-                                    </button>
-                                </div>
->>>>>>> 9e55fc0622e8668ed6144daca3bcc665e3c1a51c
 
                                     <div
                                         id="reply-thread-<?= e($answer['id']) ?>"
@@ -1816,7 +1786,7 @@ body[data-theme="dark"] .page-btn.active {
                     <?php else: ?>
 
                         <p class="answer-meta">
-                            No answers yet
+                            No answers yet. Be the first to answer!
                         </p>
 
                     <?php endif; ?>

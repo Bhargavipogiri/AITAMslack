@@ -4,49 +4,49 @@ $developers = [
     [
         "name" => "BHARGAVI POGIRI",
         "role" => "Full Stack Developer",
-        "photo" => "assets\images\default-avatar.svg",
+        "photo" => "assets/images/default-avatar.svg",
         "description" => "Responsible for frontend development, backend functionality and database management.",
         "linkedin" => "https://www.linkedin.com/in/bhargavi-pogiri-891522341/"
     ],
     [
         "name" => "LOKESH KONNA",
         "role" => "Frontend Developer",
-        "photo" => "assets\images\linkedinprofile.png",
+        "photo" => "assets/images/linkedinprofile.png",
         "description" => "Responsible for designing responsive interfaces and improving user experience.",
         "linkedin" => "https://www.linkedin.com/in/lokeshkonna/"
     ],
     [
         "name" => "YAJNESWARARAO PUVVALA",
         "role" => "Backend Developer",
-        "photo" => "assets\images\default-avatar.svg",
+        "photo" => "assets/images/default-avatar.svg",
         "description" => "Responsible for PHP development, database integration and application security.",
         "linkedin" => "https://www.linkedin.com/in/yajneswara-rao-87500934a/"
     ],
     [
         "name" => "PURNACHANDRARAO PONDURU",
         "role" => "Team Lead & Backend Developer",
-        "photo" => "assets\images\purna.jpg",
+        "photo" => "assets/images/purna.jpg",
         "description" => "Responsible for PHP development, database integration and application security.",
         "linkedin" => "https://www.linkedin.com/in/purnachandrarao-ponduru-46500b34a/"
     ],
     [
         "name" => "POOJITHA VAKADA",
         "role" => "Backend Developer",
-        "photo" => "assets\images\default-avatar.svg",
+        "photo" => "assets/images/default-avatar.svg",
         "description" => "Responsible for PHP development, database integration and application security.",
         "linkedin" => "https://www.linkedin.com/in/poojitha-vakada-56651137a/"
     ],
     [
         "name" => "JAHNAVI ARASAVELLI",
         "role" => "Backend Developer",
-        "photo" => "assets\images\default-avatar.svg",
+        "photo" => "assets/images/default-avatar.svg",
         "description" => "Responsible for PHP development, database integration and application security.",
         "linkedin" => "https://www.linkedin.com/in/jahnavi-arasavelli-b91a55349/"
     ],
     [
         "name" => "KARAKAVALASA LEKHANAPRIYA",
         "role" => "Backend Developer",
-        "photo" => "assets\images\default-avatar.svg",
+        "photo" => "assets/images/default-avatar.svg",
         "description" => "Responsible for PHP development, database integration and application security.",
         "linkedin" => "https://www.linkedin.com/in/karakavalasa-lekhana-priya-36663b332/"
     ]
@@ -59,7 +59,6 @@ $developers = [
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Our Developers</title>
-    <link rel="stylesheet" href="assets/css/developers.css">
     <style>
 
 * {
