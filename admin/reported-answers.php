@@ -33,9 +33,11 @@ if (empty($_SESSION['csrf_token'])) {
 
 $allowedStatuses = [
     'pending',
+    'under_review',
     'reviewed',
     'dismissed',
-    'resolved'
+    'resolved',
+    'rejected'
 ];
 
 /* -------------------------------------------------
@@ -112,6 +114,36 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             exit;
         }
 
+        if ($action === 'delete_reported_answer') {
+            if ($reportId === false) {
+                throw new RuntimeException('Invalid report ID.');
+            }
+            $pdo->beginTransaction();
+            $reportStmt = $pdo->prepare(
+                'SELECT id, answer_id FROM reported_answers WHERE id = :id FOR UPDATE'
+            );
+            $reportStmt->execute([':id' => $reportId]);
+            $report = $reportStmt->fetch(PDO::FETCH_ASSOC);
+            if (!$report) {
+                throw new RuntimeException('Report not found.');
+            }
+            $deleteStmt = $pdo->prepare('DELETE FROM answers WHERE id = :id');
+            $deleteStmt->execute([':id' => (int)$report['answer_id']]);
+            $updateStmt = $pdo->prepare(
+                "UPDATE reported_answers
+                 SET report_status = 'resolved', admin_note = :note, reviewed_at = NOW()
+                 WHERE id = :id"
+            );
+            $updateStmt->execute([
+                ':note' => $adminNote !== '' ? $adminNote : 'Reported answer deleted by administrator.',
+                ':id' => $reportId,
+            ]);
+            $pdo->commit();
+            $_SESSION['report_message'] = 'Reported answer deleted successfully.';
+            header('Location: reported-answers.php');
+            exit;
+        }
+
         if (
             $reportId === false ||
             !in_array($newStatus, $allowedStatuses, true)
@@ -140,100 +172,6 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
         if (!$report) {
             throw new RuntimeException('Report not found.');
-        }
-
-        $answerId = (int)$report['answer_id'];
-
-        /* -----------------------------------------
-           RESOLVE REPORT = HIDE REPORTED ANSWER
-        ----------------------------------------- */
-
-        if ($newStatus === 'resolved') {
-
-            $answerStmt = $pdo->prepare(
-                "SELECT id, question_id, publication_status
-                 FROM answers
-                 WHERE id = :id
-                 FOR UPDATE"
-            );
-
-            $answerStmt->execute([
-                ':id' => $answerId
-            ]);
-
-            $answer = $answerStmt->fetch(PDO::FETCH_ASSOC);
-
-            if ($answer) {
-
-                $questionId = (int)$answer['question_id'];
-
-                /*
-                 * Hide the answer only if it is not
-                 * already hidden.
-                 */
-
-                if ($answer['publication_status'] !== 'REJECTED') {
-
-                    $hideStmt = $pdo->prepare(
-                        "UPDATE answers
-                         SET publication_status = 'REJECTED'
-                         WHERE id = :id"
-                    );
-
-                    $hideStmt->execute([
-                        ':id' => $answerId
-                    ]);
-
-                    /* ---------------------------------
-                       UPDATE RELATED QUESTION
-                    --------------------------------- */
-
-                    /*
-                     * If no published answers remain,
-                     * return the question to Pending.
-                     *
-                     * Do not reopen Closed questions.
-                     */
-
-                    $questionStmt = $pdo->prepare(
-                        "UPDATE questions
-                         SET status = 'Pending'
-                         WHERE id = :question_id
-                           AND status = 'Answered'
-                           AND NOT EXISTS (
-                               SELECT 1
-                               FROM answers
-                               WHERE question_id = :question_id
-                                 AND publication_status = 'APPROVED'
-                           )"
-                    );
-
-                    $questionStmt->execute([
-                        ':question_id' => $questionId
-                    ]);
-
-                    /* ---------------------------------
-                       RECORD ADMIN MODERATION EVENT
-                    --------------------------------- */
-
-                    $adminId = filter_var(
-                        $_SESSION['admin_id'] ?? null,
-                        FILTER_VALIDATE_INT,
-                        ['options' => ['min_range' => 1]]
-                    );
-
-                    recordModerationEvent(
-                        $pdo,
-                        'answer',
-                        $answerId,
-                        'ADMIN',
-                        'REJECTED',
-                        [],
-                        $adminId !== false ? (int)$adminId : null,
-                        'REJECTED'
-                    );
-                }
-            }
         }
 
         /* -----------------------------------------
@@ -307,7 +245,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
             case 'resolved':
                 $_SESSION['report_message'] =
-                    'Report resolved successfully. The reported answer has been hidden if it was not already hidden.';
+                    'Report resolved successfully.';
                 break;
 
             case 'dismissed':
@@ -1050,6 +988,20 @@ $reports = $stmt->fetchAll(PDO::FETCH_ASSOC);
 
                                     </button>
 
+                                    <form
+                                        method="POST"
+                                        onsubmit="return confirm('Delete this reported answer permanently?');"
+                                        style="display:inline;"
+                                    >
+                                        <input type="hidden" name="csrf_token" value="<?= e($_SESSION['csrf_token']) ?>">
+                                        <input type="hidden" name="action" value="delete_reported_answer">
+                                        <input type="hidden" name="report_id" value="<?= e($report['report_id']) ?>">
+                                        <button type="submit" class="view-report-btn" style="border:1px solid #dc3545;color:#dc3545;">
+                                            <i class="bi bi-trash"></i>
+                                            Delete Content
+                                        </button>
+                                    </form>
+
                                 </td>
 
                             </tr>
@@ -1409,11 +1361,15 @@ $reports = $stmt->fetchAll(PDO::FETCH_ASSOC);
 
                             <option value="pending">Pending</option>
 
+                            <option value="under_review">Under Review</option>
+
                             <option value="reviewed">Reviewed</option>
 
                             <option value="dismissed">Dismissed</option>
 
-                            <option value="resolved">Resolved - Hide Answer</option>
+                            <option value="resolved">Resolved</option>
+
+                            <option value="rejected">Rejected</option>
 
                         </select>
 

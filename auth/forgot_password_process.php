@@ -2,14 +2,7 @@
 // auth/forgot_password_process.php
 require_once __DIR__ . '/../includes/bootstrap.php';
 require_once __DIR__ . '/../config/db.php';
-
-$mailConfigPath = __DIR__ . '/../config/mail_config.php';
-if (file_exists($mailConfigPath)) {
-    require_once $mailConfigPath;
-}
-
-use PHPMailer\PHPMailer\PHPMailer;
-use PHPMailer\PHPMailer\Exception;
+require_once __DIR__ . '/../includes/otp_mailer.php';
 
 if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
     header('Location: ../forgot_password.php');
@@ -36,7 +29,7 @@ function maskEmail(string $email): string {
 }
 
 /* =========================================================
-   STEP 1: SEND 6-DIGIT OTP TO REGISTERED EMAIL VIA GMAIL SMTP
+   STEP 1: SEND 6-DIGIT OTP TO REGISTERED EMAIL VIA APPS SCRIPT
    ========================================================= */
 if ($action === 'send_otp') {
     $email = strtolower(trim($_POST['email'] ?? ''));
@@ -50,7 +43,7 @@ if ($action === 'send_otp') {
     try {
         $stmt = $pdo->prepare('SELECT user_id, full_name, email FROM users WHERE email = :email LIMIT 1');
         $stmt->execute([':email' => $email]);
-        $user = $stmt->fetch();
+        $user = $stmt->fetch(PDO::FETCH_ASSOC);
 
         if (!$user) {
             $_SESSION['fp_error'] = 'No account found with this registered email address.';
@@ -76,110 +69,35 @@ if ($action === 'send_otp') {
             ['localhost', '127.0.0.1'],
             true
         );
-        $smtpEmail = defined('SMTP_EMAIL') && is_string(SMTP_EMAIL) ? trim(SMTP_EMAIL) : '';
-        $smtpPassword = defined('SMTP_APP_PASSWORD') && is_string(SMTP_APP_PASSWORD)
-            ? trim(SMTP_APP_PASSWORD)
-            : '';
-        $emailPlaceholder = in_array(strtolower($smtpEmail), [
-            'yourprojectemail@gmail.com',
-            'your-gmail-address@gmail.com',
-        ], true);
-        $passwordPlaceholder = in_array(strtolower($smtpPassword), [
-            'xxxx xxxx xxxx xxxx',
-            'your-16-character-gmail-app-password',
-        ], true);
-        $smtpConfigured = $smtpEmail !== ''
-            && filter_var($smtpEmail, FILTER_VALIDATE_EMAIL)
-            && $smtpPassword !== ''
-            && !$emailPlaceholder
-            && !$passwordPlaceholder;
-        $opensslAvailable = extension_loaded('openssl');
-        $phpMailerFiles = [
-            __DIR__ . '/../libs/PHPMailer/src/Exception.php',
-            __DIR__ . '/../libs/PHPMailer/src/PHPMailer.php',
-            __DIR__ . '/../libs/PHPMailer/src/SMTP.php',
-        ];
-        $phpMailerAvailable = true;
-        foreach ($phpMailerFiles as $phpMailerFile) {
-            if (!file_exists($phpMailerFile)) {
-                $phpMailerAvailable = false;
-                break;
-            }
-        }
 
-        $mailError = '';
-        if ($smtpConfigured && $opensslAvailable && $phpMailerAvailable) {
-            foreach ($phpMailerFiles as $phpMailerFile) {
-                require_once $phpMailerFile;
-            }
+        $sendResult = sendOtpViaAppsScript(
+            (string)$user['email'],
+            (string)($user['full_name'] ?? ''),
+            $otp,
+            'Password Reset'
+        );
 
-            $mail = null;
-            try {
-                $mail = new PHPMailer(true);
-                $mail->isSMTP();
-                $mail->Host       = 'smtp.gmail.com';
-                $mail->SMTPAuth   = true;
-                $mail->Username   = $smtpEmail;
-                $mail->Password   = str_replace(' ', '', $smtpPassword);
-                $mail->SMTPSecure = PHPMailer::ENCRYPTION_STARTTLS;
-                $mail->Port       = 587;
-                $mail->SMTPOptions = [
-                    'ssl' => [
-                        'verify_peer'       => false,
-                        'verify_peer_name'  => false,
-                        'allow_self_signed' => true,
-                    ],
-                ];
-
-                $mail->setFrom($smtpEmail, 'AITAM Slack');
-                $mail->addAddress($user['email'], $user['full_name']);
-
-                $mail->isHTML(true);
-                $mail->Subject = 'AITAM Slack - Password Reset OTP';
-                $mail->Body    = "
-                    <div style='font-family: Inter, Arial, sans-serif; max-width: 480px; margin: auto; padding: 24px; border: 1px solid #DCE6EF; border-radius: 12px; background: #FFFFFF;'>
-                        <h2 style='color: #0F2854; margin: 0 0 12px;'>AITAM Slack Account Recovery</h2>
-                        <p style='color: #334155; font-size: 14px; line-height: 1.6;'>Hello <strong>" . htmlspecialchars($user['full_name']) . "</strong>,</p>
-                        <p style='color: #334155; font-size: 14px; line-height: 1.6;'>Use the 6-digit One-Time Password (OTP) below to reset your account password:</p>
-                        <div style='font-size: 28px; font-weight: 700; letter-spacing: 8px; color: #1C4D8D; background: #EAF2F9; padding: 14px; text-align: center; border-radius: 8px; margin: 18px 0;'>
-                            {$otp}
-                        </div>
-                        <p style='color: #64748B; font-size: 12px; margin-bottom: 0;'>This code expires in 10 minutes. If you did not request this, you can safely ignore this email.</p>
-                    </div>
-                ";
-                $mail->AltBody = "Hello {$user['full_name']}, your AITAM Slack password reset OTP is: {$otp} (valid for 10 minutes).";
-
-                $mail->send();
-                unset($_SESSION['fp_dev_otp']);
-            } catch (Exception $e) {
-                $mailError = $mail instanceof PHPMailer && $mail->ErrorInfo !== ''
-                    ? $mail->ErrorInfo
-                    : $e->getMessage();
-                error_log("PHPMailer Error: " . $mailError);
-            }
-        } elseif (!$smtpConfigured) {
-            $mailError = 'Gmail SMTP is not configured. Add valid SMTP_EMAIL and SMTP_APP_PASSWORD values to config/mail_config.php.';
-        } elseif (!$opensslAvailable) {
-            $mailError = 'The PHP OpenSSL extension is not loaded, so Gmail SMTP cannot be used.';
+        if (!empty($sendResult['ok'])) {
+            unset($_SESSION['fp_dev_otp']);
         } else {
-            $mailError = 'PHPMailer is missing. Ensure its Exception.php, PHPMailer.php, and SMTP.php files are in libs/PHPMailer/src/.';
-        }
+            $mailError = (string)($sendResult['error'] ?? 'Unable to send OTP email.');
 
-        if ($mailError !== '' && $isLocalhost) {
-            $_SESSION['fp_dev_otp'] = $otp;
-            $_SESSION['fp_error'] = $mailError . ' Using the local test OTP below; configure Gmail SMTP to enable email delivery.';
-        } elseif ($mailError !== '') {
-            $_SESSION['fp_step'] = 'enter_email';
-            unset(
-                $_SESSION['fp_user_id'],
-                $_SESSION['fp_email'],
-                $_SESSION['fp_masked_email'],
-                $_SESSION['fp_otp_hash'],
-                $_SESSION['fp_otp_expires'],
-                $_SESSION['fp_verified'],
-                $_SESSION['fp_dev_otp']
-            );
-            $_SESSION['fp_error'] = $mailError;
+            if ($isLocalhost) {
+                $_SESSION['fp_dev_otp'] = $otp;
+                $_SESSION['fp_error'] = $mailError . ' Using the local test OTP below.';
+            } else {
+                $_SESSION['fp_step'] = 'enter_email';
+                unset(
+                    $_SESSION['fp_user_id'],
+                    $_SESSION['fp_email'],
+                    $_SESSION['fp_masked_email'],
+                    $_SESSION['fp_otp_hash'],
+                    $_SESSION['fp_otp_expires'],
+                    $_SESSION['fp_verified'],
+                    $_SESSION['fp_dev_otp']
+                );
+                $_SESSION['fp_error'] = 'Unable to send OTP email right now. Please try again later.';
+            }
         }
 
         header('Location: ../forgot_password.php');

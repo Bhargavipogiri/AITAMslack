@@ -47,6 +47,68 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         ? $_POST['action']
         : '';
 
+    if (in_array($action, ['update_report_status', 'delete_reported_question'], true)) {
+        $reportId = filter_var(
+            $_POST['report_id'] ?? null,
+            FILTER_VALIDATE_INT,
+            ['options' => ['min_range' => 1]]
+        );
+        if ($reportId === false) {
+            $_SESSION['flash_message'] = 'Invalid report ID.';
+        } else {
+            try {
+                $pdo->beginTransaction();
+                $reportStmt = $pdo->prepare(
+                    'SELECT id, question_id FROM reported_questions WHERE id = :id FOR UPDATE'
+                );
+                $reportStmt->execute([':id' => (int)$reportId]);
+                $report = $reportStmt->fetch(PDO::FETCH_ASSOC);
+                if (!$report) {
+                    throw new RuntimeException('Report not found.');
+                }
+
+                if ($action === 'delete_reported_question') {
+                    $deleteStmt = $pdo->prepare('DELETE FROM questions WHERE id = :id');
+                    $deleteStmt->execute([':id' => (int)$report['question_id']]);
+                    $status = 'resolved';
+                } else {
+                    $status = is_string($_POST['report_status'] ?? null)
+                        ? trim($_POST['report_status'])
+                        : '';
+                    if (!in_array($status, ['pending', 'under_review', 'resolved', 'rejected'], true)) {
+                        throw new RuntimeException('Invalid report status.');
+                    }
+                }
+
+                $adminNote = is_string($_POST['admin_note'] ?? null)
+                    ? trim($_POST['admin_note'])
+                    : '';
+                $updateStmt = $pdo->prepare(
+                    'UPDATE reported_questions
+                     SET report_status = :status, admin_note = :note, reviewed_at = NOW()
+                     WHERE id = :id'
+                );
+                $updateStmt->execute([
+                    ':status' => $status,
+                    ':note' => $adminNote,
+                    ':id' => (int)$reportId,
+                ]);
+                $pdo->commit();
+                $_SESSION['flash_message'] = $action === 'delete_reported_question'
+                    ? 'Reported question deleted successfully.'
+                    : 'Report status updated successfully.';
+            } catch (Throwable $exception) {
+                if ($pdo->inTransaction()) {
+                    $pdo->rollBack();
+                }
+                error_log('Reported-question report action failed: ' . $exception->getMessage());
+                $_SESSION['flash_message'] = 'Unable to process the report action.';
+            }
+        }
+        header('Location: reported-questions.php');
+        exit;
+    }
+
     if (in_array($action, ['restrict_user', 'unrestrict_user'], true)) {
         $questionId = filter_var(
             $_POST['question_id'] ?? null,
@@ -417,6 +479,30 @@ $reviewCount = (int)($stats['review_count'] ?? 0);
 $rejectedCount = (int)($stats['rejected_count'] ?? 0);
 $failedCount = (int)($stats['failed_count'] ?? 0);
 
+$userReportsStmt = $pdo->query(
+    "SELECT
+        rq.id,
+        rq.question_id,
+        rq.reported_by,
+        rq.reason,
+        rq.report_description,
+        rq.report_status,
+        rq.admin_note,
+        rq.reported_at,
+        rq.reviewed_at,
+        q.question_title,
+        q.question_description,
+        q.publication_status,
+        reporter.full_name AS reporter_name,
+        author.full_name AS author_name
+     FROM reported_questions rq
+     LEFT JOIN questions q ON q.id = rq.question_id
+     LEFT JOIN users reporter ON reporter.user_id = rq.reported_by
+     LEFT JOIN users author ON author.user_id = q.user_id
+     ORDER BY rq.reported_at DESC, rq.id DESC"
+);
+$userReports = $userReportsStmt->fetchAll(PDO::FETCH_ASSOC);
+
 ?>
 
 <!DOCTYPE html>
@@ -728,6 +814,74 @@ $failedCount = (int)($stats['failed_count'] ?? 0);
 
         </div>
 
+
+        <?php if (!empty($userReports)): ?>
+        <section class="reports-panel">
+            <div class="reports-panel-header">
+                <div>
+                    <h4>User-Reported Questions</h4>
+                    <p>Review reports submitted by users and manage the original question.</p>
+                </div>
+            </div>
+            <div class="table-responsive">
+                <table class="table reports-table">
+                    <thead>
+                        <tr>
+                            <th>Report</th>
+                            <th>Reported Content</th>
+                            <th>Reporter</th>
+                            <th>Reason</th>
+                            <th>Status</th>
+                            <th>Date</th>
+                            <th>Actions</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                    <?php foreach ($userReports as $report): ?>
+                        <tr>
+                            <td>#<?= e($report['id']) ?></td>
+                            <td>
+                                <strong><?= e($report['question_title'] ?: 'Question unavailable') ?></strong>
+                                <div><?= e($report['question_description']) ?></div>
+                            </td>
+                            <td><?= e($report['reporter_name'] ?: 'User #' . $report['reported_by']) ?></td>
+                            <td>
+                                <strong><?= e($report['reason']) ?></strong>
+                                <?php if (!empty($report['report_description'])): ?>
+                                    <div><?= e($report['report_description']) ?></div>
+                                <?php endif; ?>
+                            </td>
+                            <td><?= e(ucwords(str_replace('_', ' ', $report['report_status']))) ?></td>
+                            <td><?= e($report['reported_at']) ?></td>
+                            <td>
+                                <form method="POST" style="display:grid;gap:6px;">
+                                    <?= '<input type="hidden" name="csrf_token" value="' . e($_SESSION['csrf_token']) . '">' ?>
+                                    <input type="hidden" name="action" value="update_report_status">
+                                    <input type="hidden" name="report_id" value="<?= e($report['id']) ?>">
+                                    <select name="report_status" required>
+                                        <?php foreach (['pending','under_review','resolved','rejected'] as $status): ?>
+                                            <option value="<?= e($status) ?>" <?= $report['report_status'] === $status ? 'selected' : '' ?>><?= e(ucwords(str_replace('_',' ', $status))) ?></option>
+                                        <?php endforeach; ?>
+                                    </select>
+                                    <input name="admin_note" value="<?= e($report['admin_note']) ?>" placeholder="Admin note">
+                                    <button type="submit" class="action-btn resolve-btn">Update</button>
+                                </form>
+                                <?php if (!empty($report['question_id'])): ?>
+                                <form method="POST" onsubmit="return confirm('Delete this reported question permanently?');">
+                                    <?= '<input type="hidden" name="csrf_token" value="' . e($_SESSION['csrf_token']) . '">' ?>
+                                    <input type="hidden" name="action" value="delete_reported_question">
+                                    <input type="hidden" name="report_id" value="<?= e($report['id']) ?>">
+                                    <button type="submit" class="action-btn dismiss-btn">Delete Content</button>
+                                </form>
+                                <?php endif; ?>
+                            </td>
+                        </tr>
+                    <?php endforeach; ?>
+                    </tbody>
+                </table>
+            </div>
+        </section>
+        <?php endif; ?>
 
         <!-- QUESTIONS PANEL -->
 

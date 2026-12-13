@@ -17,11 +17,11 @@ unset($_SESSION['flash_message']);
 
 $status = is_string($_GET['status'] ?? null)
     ? $_GET['status']
-    : 'PENDING';
-$allowedStatuses = ['PENDING', 'APPROVED', 'REJECTED', 'DELETED'];
+    : 'APPROVED';
+$allowedStatuses = ['APPROVED', 'REJECTED', 'DELETED'];
 
 if (!in_array($status, $allowedStatuses, true)) {
-    $status = 'PENDING';
+    $status = 'APPROVED';
 }
 
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
@@ -40,7 +40,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             'Your session expired. Refresh and try again.';
     } elseif (
         $replyId === false
-        || !in_array($action, ['approve', 'reject', 'delete'], true)
+        || !in_array($action, ['reject', 'delete'], true)
     ) {
         $_SESSION['flash_message'] = 'Invalid reply review details.';
     } else {
@@ -60,15 +60,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 throw new RuntimeException('Reply not found.');
             }
 
-            if ($action === 'approve') {
-                $update = $pdo->prepare(
-                    'UPDATE answer_replies
-                     SET publication_status = \'APPROVED\',
-                         deleted_at = NULL
-                     WHERE id = :id'
-                );
-                $publicationStatus = 'APPROVED';
-            } elseif ($action === 'reject') {
+            if ($action === 'reject') {
                 $update = $pdo->prepare(
                     'UPDATE answer_replies
                      SET publication_status = \'REJECTED\',
@@ -125,15 +117,15 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             }
 
             $pdo->commit();
-            $_SESSION['flash_message'] = 'Reply moderation saved.';
+            $_SESSION['flash_message'] = 'Reply management saved.';
         } catch (Throwable $ex) {
             if ($pdo->inTransaction()) {
                 $pdo->rollBack();
             }
 
-            error_log('Reply moderation failed: ' . $ex->getMessage());
+            error_log('Reply management failed: ' . $ex->getMessage());
             $_SESSION['flash_message'] =
-                'Unable to save reply moderation.';
+                'Unable to update reply.';
         }
     }
 
@@ -184,7 +176,7 @@ $replies = $statement->fetchAll(PDO::FETCH_ASSOC);
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Reply Moderation | AITAM Slack</title>
+    <title>Reply Management | AITAM Slack</title>
     <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.8/dist/css/bootstrap.min.css" rel="stylesheet">
     <link href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.3/font/bootstrap-icons.min.css" rel="stylesheet">
     <link rel="stylesheet" href="../assets/css/root.css">
@@ -196,8 +188,8 @@ $replies = $statement->fetchAll(PDO::FETCH_ASSOC);
     <?php include 'includes/topbar.php'; ?>
     <main class="page-content">
         <div class="page-heading">
-            <h2>Reply Moderation</h2>
-            <p>Review, approve, reject, or remove answer replies.</p>
+            <h2>Reply Management</h2>
+            <p>View published replies or reject and remove inappropriate content.</p>
         </div>
 
         <?php if (is_string($message) && $message !== ''): ?>
@@ -274,17 +266,6 @@ $replies = $statement->fetchAll(PDO::FETCH_ASSOC);
                                     <input type="hidden" name="reply_id" value="<?= e($reply['id']) ?>">
 
                                     <?php if ($reply['deleted_at'] === null): ?>
-                                        <?php if ($reply['publication_status'] !== 'APPROVED'): ?>
-                                            <button
-                                                type="submit"
-                                                name="action"
-                                                value="approve"
-                                                class="btn btn-sm btn-success"
-                                            >
-                                                Approve
-                                            </button>
-                                        <?php endif; ?>
-
                                         <?php if ($reply['publication_status'] !== 'REJECTED'): ?>
                                             <button
                                                 type="submit"

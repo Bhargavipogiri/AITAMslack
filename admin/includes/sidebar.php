@@ -35,7 +35,7 @@ $mainMenu = [
         'link' => '/AITAMslack/admin/reports.php'
     ],
     [
-        'title' => 'Reply Moderation',
+        'title' => 'Reply Management',
         'icon' => 'bi-chat-square-dots',
         'link' => '/AITAMslack/admin/replies.php'
     ],

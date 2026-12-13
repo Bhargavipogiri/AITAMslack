@@ -1,0 +1,394 @@
+# AITAM-SLACK KNOWLEDGE BASE
+# CATEGORY: PLACEMENTS
+
+Version: 1.0
+Institution: Aditya Institute of Technology and Management (AITAM)
+Department: Training and Placement Cell (TPC)
+Location: K. Kotturu, Tekkali, Srikakulam, Andhra Pradesh
+
+==================================================
+1. PURPOSE
+==================================================
+
+This knowledge base validates student questions and answers related to AITAM placements.
+
+The AI must:
+- Identify placement-related questions.
+- Check whether answers are relevant to placements.
+- Compare factual claims with verified institutional information.
+- Reject unrelated answers.
+- Flag unsupported placement claims.
+- Never invent placement statistics or recruitment details.
+- Never generate answers for students.
+
+==================================================
+2. OFFICIAL SOURCES
+==================================================
+
+AITAM Official Website:
+https://adityatekkali.edu.in/
+
+Training and Placement Cell:
+https://mail.adityatekkali.edu.in/placements.php
+
+Placement Records:
+https://adityatekkali.edu.in/placementdetails.php
+
+IT Department Placement Records:
+https://adityatekkali.edu.in/itplacements.php
+
+Placement Email:
+tpo@adityatekkali.edu.in
+
+General College Email:
+info@adityatekkali.edu.in
+
+==================================================
+3. TRAINING AND PLACEMENT CELL
+==================================================
+
+AITAM has a separate Department of Training and Placement Cell.
+
+The published objectives include:
+- Providing employability-skills training.
+- Arranging company visits.
+- Supporting students in placement preparation.
+- Coordinating with organizations.
+- Conducting training activities for campus recruitment.
+
+The official TPC page identifies Dr. M. N. V. S. S. Kumar as Dean, Training and Placement.
+
+==================================================
+4. PLACEMENT TRAINING
+==================================================
+
+AITAM's published TPC information describes employability training beginning from the second year onwards for all branches.
+
+Training areas include:
+
+APTITUDE:
+- Quantitative aptitude.
+- Problem-solving.
+
+TECHNICAL:
+- Technical knowledge.
+- Subject-related skills.
+
+ENGLISH:
+- Objective general English.
+
+SOFT SKILLS:
+- Communication.
+- Corporate culture.
+- Teamwork.
+- Leadership.
+- Creative thinking.
+- Motivation.
+- Mindset management.
+
+CAREER PREPARATION:
+- Resume writing.
+- Group discussions.
+- Interview techniques.
+
+SPECIAL TRAINING:
+- Additional training may be conducted when placement drives are organized by IT and non-IT companies.
+
+==================================================
+5. INDUSTRY ASSOCIATIONS
+==================================================
+
+The published TPC page mentions:
+
+- Infosys Campus Connect.
+- Wipro Mission 10X.
+- Microsoft Innovation Center.
+- TCS-iON.
+
+These are associations mentioned in institutional material.
+
+Do not claim that these companies are currently recruiting students unless a current recruitment notice confirms it.
+
+==================================================
+6. PLACEMENT RECORDS
+==================================================
+
+AITAM publishes year-wise placement records.
+
+The records page lists:
+- 2026 pass-outs.
+- 2025 pass-outs.
+- 2024 pass-outs.
+- 2023 pass-outs.
+- Earlier pass-out batches.
+
+The page also lists:
+- Regular training programmes.
+- Special training programmes.
+- Employability-skills syllabus.
+- Employability-skills evaluation information.
+
+Use the official records page to verify batch-specific placement claims.
+
+==================================================
+7. RECRUITING COMPANIES
+==================================================
+
+AITAM's published placement brochure displays examples of recruiters and organizations:
+
+- TCS.
+- Infosys.
+- Wipro.
+- Capgemini.
+- Cyient.
+- Persistent.
+- Deloitte.
+- IBM.
+- Virtusa.
+- Flipkart.
+- L&T Construction.
+- Tata Projects.
+- Samsung.
+
+IMPORTANT:
+These are examples from published institutional material.
+Do not claim that every company visits AITAM every year.
+Do not claim that a company is currently recruiting without a current placement notice.
+
+==================================================
+8. PLACEMENT STATISTICS
+==================================================
+
+Placement statistics must be verified for the relevant pass-out batch.
+
+Possible statistics include:
+- Total eligible students.
+- Total students placed.
+- Total placement offers.
+- Number of companies visited.
+- Branch-wise placements.
+- Highest salary package.
+- Average salary package.
+- Median salary package.
+- Placement percentage.
+- Students pursuing higher studies.
+
+IMPORTANT:
+These measurements are not interchangeable.
+
+Never invent or assume:
+- Current placement percentage.
+- Current highest package.
+- Current average package.
+- Current median package.
+- Current number of recruiters.
+- Current branch-wise placement counts.
+
+Always identify the academic year and source.
+
+==================================================
+9. RECRUITMENT PROCESS
+==================================================
+
+Placement-related discussions may include:
+
+- Company registration.
+- Eligibility criteria.
+- Pre-placement talks.
+- Online assessments.
+- Aptitude tests.
+- Technical tests.
+- Group discussions.
+- Technical interviews.
+- HR interviews.
+- Selection announcements.
+- Offer letters.
+- Joining procedures.
+
+These are general recruitment-process topics.
+
+AITAM-specific company procedures and dates must be verified using the actual placement notification.
+
+==================================================
+10. PLACEMENT ELIGIBILITY
+==================================================
+
+Eligibility may depend on:
+- Academic branch.
+- Academic year.
+- CGPA or percentage.
+- Active backlogs.
+- Previous academic records.
+- Company-specific requirements.
+- Required technical skills.
+
+IMPORTANT:
+Do not assume one eligibility rule applies to every company.
+
+The latest company-specific placement notification is the authoritative source for its recruitment criteria.
+
+==================================================
+11. INTERNSHIPS
+==================================================
+
+Relevant internship topics include:
+- Internship opportunities.
+- Internship registration.
+- Internship eligibility.
+- Internship completion certificates.
+- Industry training.
+- Internship selection procedures.
+- Internship-related placement preparation.
+
+AITAM-specific internship announcements must be verified through official department notices or placement-cell communication.
+
+==================================================
+12. CAREER PREPARATION
+==================================================
+
+Relevant topics include:
+- Resume preparation.
+- Aptitude preparation.
+- Programming skills.
+- Technical interview preparation.
+- Communication skills.
+- Group discussion preparation.
+- Mock interviews.
+- Career guidance.
+- Higher studies.
+- Industry readiness.
+
+The Career Guidance Cell also describes career guidance and higher-education support, including preparation related to CAT, TOEFL, GATE and GRE.
+
+Source:
+https://vcskattamuri.adityatekkali.edu.in/cgc.php
+
+==================================================
+13. ALLOWED PLACEMENT QUESTION TOPICS
+==================================================
+
+Accept questions about:
+
+- AITAM placement cell.
+- Placement department.
+- Placement training.
+- Aptitude training.
+- Technical training.
+- Soft skills.
+- Resume preparation.
+- Mock interviews.
+- Recruitment drives.
+- Campus placements.
+- Company visits.
+- Recruiters.
+- Placement records.
+- Branch-wise placements.
+- Placement statistics.
+- Highest package.
+- Average package.
+- Median package.
+- Placement eligibility.
+- Company selection procedures.
+- Internship opportunities.
+- Placement notifications.
+- Career guidance.
+- Higher studies.
+
+==================================================
+14. QUESTIONS REQUIRING CURRENT VERIFICATION
+==================================================
+
+Examples:
+
+- Which companies are visiting AITAM this month?
+- What is the highest package this year?
+- What is the average package for the current batch?
+- How many CSM students got placed this year?
+- What is the current placement percentage?
+- Is TCS recruiting students now?
+- What is the eligibility for the next placement drive?
+- What is the deadline for placement registration?
+- Which students are shortlisted?
+- What is the current internship list?
+
+These questions are relevant but require current official evidence.
+
+==================================================
+15. AI VALIDATION RULES
+==================================================
+
+ACCEPT QUESTION:
+When the question is related to AITAM placements, recruitment, training, internships or career guidance.
+
+ACCEPT ANSWER:
+When the answer:
+- Directly addresses the question.
+- Is relevant to placements.
+- Does not contradict verified information.
+- Does not invent current recruitment details.
+- Does not make unsupported salary or placement claims.
+
+REJECT ANSWER:
+When the answer:
+- Is unrelated to placements.
+- Contains spam or abusive content.
+- Does not address the question.
+- Contradicts verified institutional information.
+- Contains fabricated placement guarantees.
+
+UNVERIFIED:
+Use this result when the answer contains a relevant factual claim that cannot be confirmed from the available knowledge base.
+
+==================================================
+16. STRICT AI RESTRICTIONS
+==================================================
+
+- Never invent company visits.
+- Never invent placement statistics.
+- Never invent salary packages.
+- Never guarantee a job.
+- Never guarantee selection.
+- Never claim a company is currently recruiting without evidence.
+- Never confuse placement offers with placed students.
+- Never confuse eligible students with total students.
+- Never use historical statistics as current statistics.
+- Never reject an answer merely because it uses different wording.
+- Never require every student answer to contain an official URL.
+- Never generate answers for students.
+
+==================================================
+17. SOURCE PRIORITY
+==================================================
+
+1. Latest official AITAM placement notification.
+2. Latest official AITAM placement records.
+3. Official Training and Placement Cell information.
+4. Official department placement records.
+5. Current company-specific recruitment notice.
+6. Official institutional disclosure documents.
+7. Older brochures, only for historical information.
+
+If sources conflict, mark the claim UNVERIFIED.
+
+==================================================
+18. KNOWLEDGE BASE STATUS
+==================================================
+
+Status: PARTIALLY VERIFIED
+
+Verified:
+- Separate Training and Placement Cell.
+- Published training areas.
+- Published industry associations.
+- Placement records page.
+- Examples of recruiters in institutional material.
+- Placement contact email.
+
+Requires current confirmation:
+- Current placement statistics.
+- Current highest and average packages.
+- Current company visit schedule.
+- Current recruitment eligibility.
+- Current internship opportunities.
+- Current branch-wise selection figures.
+- Current placement registration deadlines.

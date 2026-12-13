@@ -6,3 +6,4 @@
 /node_modules/
 *.log
 /config/mail_config.php
+/config/apps_script_mail.php
