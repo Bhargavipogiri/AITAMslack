@@ -1,5 +1,15 @@
 
 <?php
+if (!isset($platformSettings) || !is_array($platformSettings)) {
+    require_once __DIR__ . '/admin/includes/platform-settings.php';
+}
+
+$footerSupportEmail = trim((string)($platformSettings['support_email'] ?? ''));
+if ($footerSupportEmail === '') {
+    $footerSupportEmail = 'aitamslack2000@gmail.com';
+}
+$footerSupportEmail = htmlspecialchars($footerSupportEmail, ENT_QUOTES, 'UTF-8');
+
 $footerInAdmin = (basename(dirname($_SERVER['SCRIPT_NAME'] ?? '')) === 'admin');
 $footerRoot = $footerInAdmin ? '../' : '';
 ?>
@@ -87,8 +97,8 @@ $footerRoot = $footerInAdmin ? '../' : '';
 
             <span class="contact-heading">Email</span>
 
-            <a href="mailto:aitamslack2000@gmail.com">
-                aitamslack2000@gmail.com
+            <a href="mailto:<?= $footerSupportEmail ?>">
+                <?= $footerSupportEmail ?>
             </a>
 
             <span class="contact-heading">Support</span>
