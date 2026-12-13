@@ -1,5 +1,6 @@
 <?php
-session_start();
+define('BOOTSTRAP_API_REQUEST', true);
+require_once __DIR__ . '/../includes/bootstrap.php';
 header('Content-Type: application/json; charset=utf-8');
 header('Cache-Control: no-store');
 

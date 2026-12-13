@@ -339,6 +339,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
              FROM answers
              WHERE question_id = :question_id
                AND user_id = :user_id
+               AND publication_status = \'APPROVED\'
                AND answer_text = :answer_text
              LIMIT 1
              FOR UPDATE'

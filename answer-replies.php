@@ -1,6 +1,7 @@
 <?php
 declare(strict_types=1);
 
+define('BOOTSTRAP_API_REQUEST', true);
 require_once __DIR__ . '/includes/bootstrap.php';
 
 header('Content-Type: application/json; charset=utf-8');

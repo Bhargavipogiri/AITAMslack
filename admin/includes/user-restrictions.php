@@ -59,26 +59,66 @@ function update_user_restriction(PDO $pdo, int $userId, bool $restrict): array
     }
 
     $status = $restrict ? 'blocked' : 'active';
-    $stmt = $pdo->prepare(
-        'UPDATE users
-         SET status = :status
-         WHERE user_id = :user_id
-           AND status = :current_status
-           AND role <> \'admin\'
-           AND NOT EXISTS (
-               SELECT 1
-               FROM admin_users
-               WHERE LOWER(admin_users.email) = LOWER(users.email)
-           )'
-    );
-    $stmt->execute([
-        ':status' => $status,
-        ':user_id' => $userId,
-        ':current_status' => $restrict ? 'active' : 'blocked'
-    ]);
+    $currentStatus = $restrict ? 'active' : 'blocked';
 
-    if ($stmt->rowCount() !== 1) {
-        return [false, 'The account was not changed. It may already have this status or be unavailable.'];
+    $pdo->beginTransaction();
+
+    try {
+        $stmt = $pdo->prepare(
+            'UPDATE users
+             SET status = :status
+             WHERE user_id = :user_id
+               AND status = :current_status
+               AND role <> \'admin\'
+               AND NOT EXISTS (
+                   SELECT 1
+                   FROM admin_users
+                   WHERE LOWER(admin_users.email) = LOWER(users.email)
+               )'
+        );
+        $stmt->execute([
+            ':status' => $status,
+            ':user_id' => $userId,
+            ':current_status' => $currentStatus
+        ]);
+
+        if ($stmt->rowCount() !== 1) {
+            $pdo->rollBack();
+            return [false, 'The account was not changed. It may already have this status or be unavailable.'];
+        }
+
+        $activity = $pdo->prepare(
+            'INSERT INTO admin_activity_logs
+                (admin_id, module, action_type, target_id, description, old_values, new_values, ip_address)
+             VALUES
+                (:admin_id, :module, :action_type, :target_id, :description, :old_values, :new_values, :ip_address)'
+        );
+        $activity->execute([
+            ':admin_id' => (int)$adminId,
+            ':module' => 'users',
+            ':action_type' => $restrict ? 'blocked' : 'activated',
+            ':target_id' => $userId,
+            ':description' => $restrict
+                ? 'Administrator blocked a student'
+                : 'Administrator activated a student',
+            ':old_values' => json_encode(
+                ['status' => $currentStatus],
+                JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE
+            ),
+            ':new_values' => json_encode(
+                ['status' => $status],
+                JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE
+            ),
+            ':ip_address' => $_SERVER['REMOTE_ADDR'] ?? null
+        ]);
+
+        $pdo->commit();
+    } catch (Throwable $exception) {
+        if ($pdo->inTransaction()) {
+            $pdo->rollBack();
+        }
+
+        throw $exception;
     }
 
     return [

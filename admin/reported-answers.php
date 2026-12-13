@@ -126,7 +126,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         ----------------------------------------- */
 
         $reportStmt = $pdo->prepare(
-            "SELECT id, answer_id, report_status
+            "SELECT id, answer_id, report_status, admin_note
              FROM reported_answers
              WHERE id = :id
              FOR UPDATE"
@@ -253,6 +253,53 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             ':admin_note' => $adminNote,
             ':id' => $reportId
         ]);
+
+        if ($updateStmt->rowCount() > 0) {
+            $adminId = filter_var(
+                $_SESSION['admin_id'] ?? null,
+                FILTER_VALIDATE_INT,
+                ['options' => ['min_range' => 1]]
+            );
+            if ($adminId === false) {
+                throw new RuntimeException('Unable to verify the administrator account.');
+            }
+
+            $reportActionDescriptions = [
+                'resolved' => 'Administrator resolved a report',
+                'dismissed' => 'Administrator dismissed a report',
+                'reviewed' => 'Administrator reviewed a report',
+                'pending' => 'Administrator updated a report'
+            ];
+            $activity = $pdo->prepare(
+                'INSERT INTO admin_activity_logs
+                    (admin_id, module, action_type, target_id, description, old_values, new_values, ip_address)
+                 VALUES
+                    (:admin_id, :module, :action_type, :target_id, :description, :old_values, :new_values, :ip_address)'
+            );
+            $activity->execute([
+                ':admin_id' => (int)$adminId,
+                ':module' => 'reported_answers',
+                ':action_type' => $newStatus,
+                ':target_id' => $reportId,
+                ':description' => $reportActionDescriptions[$newStatus]
+                    ?? 'Administrator updated a report',
+                ':old_values' => json_encode(
+                    [
+                        'report_status' => $report['report_status'],
+                        'admin_note' => $report['admin_note']
+                    ],
+                    JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE
+                ),
+                ':new_values' => json_encode(
+                    [
+                        'report_status' => $newStatus,
+                        'admin_note' => $adminNote
+                    ],
+                    JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE
+                ),
+                ':ip_address' => $_SERVER['REMOTE_ADDR'] ?? null
+            ]);
+        }
 
         $pdo->commit();
 

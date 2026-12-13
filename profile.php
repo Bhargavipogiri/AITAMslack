@@ -154,6 +154,8 @@ try {
          FROM answers a
          INNER JOIN questions q ON q.id = a.question_id
          WHERE a.user_id = :user_id
+           AND a.publication_status = 'APPROVED'
+           AND q.publication_status = 'APPROVED'
          ORDER BY a.created_at DESC"
     );
 

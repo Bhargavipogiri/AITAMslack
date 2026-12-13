@@ -81,18 +81,6 @@ try {
 
     $whereClauses = ["q.publication_status = 'APPROVED'"];
     $queryParams = [];
-    $currentUserId = filter_var(
-        $_SESSION['user_id'] ?? null,
-        FILTER_VALIDATE_INT,
-        ['options' => ['min_range' => 1]]
-    );
-
-    if ($currentUserId !== false && $currentUserId !== null) {
-        $whereClauses = [
-            "(q.publication_status = 'APPROVED' OR q.user_id = :current_user_id)"
-        ];
-        $queryParams['current_user_id'] = $currentUserId;
-    }
 
     if ($searchTerm !== '') {
         $whereClauses[] = '(q.question_title LIKE :search_title OR q.question_description LIKE :search_description)';

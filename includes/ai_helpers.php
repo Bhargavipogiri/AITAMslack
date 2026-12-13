@@ -1209,7 +1209,7 @@ function findPotentialDuplicateQuestions(PDO $pdo, string $title): array
         $statement = $pdo->query(
             "SELECT id, question_title
              FROM questions
-             WHERE publication_status IN ('PENDING', 'APPROVED')
+            WHERE publication_status = 'APPROVED'
              ORDER BY created_at DESC, id DESC
              LIMIT 200"
         );
@@ -1250,11 +1250,13 @@ function findPotentialDuplicateAnswers(
 ): array {
     try {
         $statement = $pdo->prepare(
-            "SELECT id, answer_text
-             FROM answers
-             WHERE question_id = :question_id
-               AND status IN ('Published', 'Pending')
-             ORDER BY created_at DESC, id DESC
+            "SELECT a.id, a.answer_text
+             FROM answers a
+             INNER JOIN questions q ON q.id = a.question_id
+             WHERE a.question_id = :question_id
+               AND a.publication_status = 'APPROVED'
+               AND q.publication_status = 'APPROVED'
+             ORDER BY a.created_at DESC, a.id DESC
              LIMIT 100"
         );
 

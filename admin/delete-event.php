@@ -34,11 +34,14 @@ if (!$eventId || $eventId < 1) {
 
 try {
 
+    $pdo->beginTransaction();
+
     // Find event and its image
     $stmt = $pdo->prepare("
-        SELECT event_image
+        SELECT event_title, event_image
         FROM events
         WHERE event_id = ?
+        FOR UPDATE
     ");
 
     $stmt->execute([$eventId]);
@@ -46,6 +49,7 @@ try {
     $event = $stmt->fetch(PDO::FETCH_ASSOC);
 
     if (!$event) {
+        $pdo->rollBack();
         header("Location: events.php?error=not_found");
         exit;
     }
@@ -57,6 +61,28 @@ try {
     ");
 
     $stmt->execute([$eventId]);
+
+    $activity = $pdo->prepare("
+        INSERT INTO admin_activity_logs
+            (admin_id, module, action_type, target_id, description, old_values, new_values, ip_address)
+        VALUES
+            (:admin_id, :module, :action_type, :target_id, :description, :old_values, :new_values, :ip_address)
+    ");
+    $activity->execute([
+        ":admin_id" => (int)$_SESSION["admin_id"],
+        ":module" => "events",
+        ":action_type" => "deleted",
+        ":target_id" => $eventId,
+        ":description" => "Administrator deleted an event: " . $event["event_title"],
+        ":old_values" => json_encode(
+            ["event_title" => $event["event_title"]],
+            JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE
+        ),
+        ":new_values" => null,
+        ":ip_address" => $_SERVER["REMOTE_ADDR"] ?? null
+    ]);
+
+    $pdo->commit();
 
     // Delete associated image safely
     $imagePath = $event["event_image"] ?? "";
@@ -95,6 +121,10 @@ try {
     exit;
 
 } catch (PDOException $e) {
+
+    if ($pdo->inTransaction()) {
+        $pdo->rollBack();
+    }
 
     error_log("Event deletion error: " . $e->getMessage());
 

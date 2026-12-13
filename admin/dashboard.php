@@ -36,15 +36,8 @@ try {
 try {
     $counts['published_questions'] = (int)$pdo->query(
         "SELECT COUNT(*)
-         FROM questions q
-         INNER JOIN moderation_events current_review
-             ON current_review.id = (
-                 SELECT MAX(me.id)
-                 FROM moderation_events me
-                 WHERE me.content_type = 'question'
-                   AND me.content_id = q.id
-             )
-         WHERE current_review.publication_status = 'APPROVED'"
+         FROM questions
+         WHERE publication_status = 'APPROVED'"
     )->fetchColumn();
 } catch (PDOException $exception) {
     error_log('Dashboard published-question count failed: ' . $exception->getMessage());
@@ -136,7 +129,7 @@ try {
                     </div>
                 </a>
 
-                <a href="questions.php" class="dashboard-card">
+                <a href="question-answer-management.php" class="dashboard-card">
                     <div class="card-icon questions-icon">
                         <i class="bi bi-chat-square-text-fill"></i>
                     </div>
@@ -146,7 +139,7 @@ try {
                     </div>
                 </a>
 
-                <a href="questions.php" class="dashboard-card">
+                <a href="question-answer-management.php" class="dashboard-card">
                     <div class="card-icon questions-icon">
                         <i class="bi bi-patch-check-fill"></i>
                     </div>
@@ -156,7 +149,7 @@ try {
                     </div>
                 </a>
 
-                <a href="answers.php" class="dashboard-card">
+                <a href="question-answer-management.php" class="dashboard-card">
                     <div class="card-icon answers-icon">
                         <i class="bi bi-chat-left-text"></i>
                     </div>
@@ -166,7 +159,7 @@ try {
                     </div>
                 </a>
 
-                <a href="answers.php" class="dashboard-card">
+                <a href="question-answer-management.php" class="dashboard-card">
                     <div class="card-icon answers-icon">
                         <i class="bi bi-chat-left-text-fill"></i>
                     </div>

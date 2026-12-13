@@ -48,7 +48,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $pdo->beginTransaction();
 
             $lookup = $pdo->prepare(
-                'SELECT id, deleted_at
+                'SELECT id, publication_status, deleted_at
                  FROM answer_replies
                  WHERE id = :id
                  FOR UPDATE'
@@ -87,6 +87,42 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             }
 
             $update->execute([':id' => (int)$replyId]);
+
+            if ($update->rowCount() > 0) {
+                $activityAction = [
+                    'approve' => ['approved', 'Administrator approved a reply', 'APPROVED'],
+                    'reject' => ['hidden', 'Administrator hid a reply', 'REJECTED'],
+                    'delete' => ['deleted', 'Administrator removed a reply', 'REJECTED']
+                ][$action];
+                $activity = $pdo->prepare(
+                    'INSERT INTO admin_activity_logs
+                        (admin_id, module, action_type, target_id, description, old_values, new_values, ip_address)
+                     VALUES
+                        (:admin_id, :module, :action_type, :target_id, :description, :old_values, :new_values, :ip_address)'
+                );
+                $activity->execute([
+                    ':admin_id' => (int)$_SESSION['admin_id'],
+                    ':module' => 'replies',
+                    ':action_type' => $activityAction[0],
+                    ':target_id' => (int)$replyId,
+                    ':description' => $activityAction[1],
+                    ':old_values' => json_encode(
+                        [
+                            'publication_status' => $reply['publication_status'],
+                            'is_deleted' => $reply['deleted_at'] !== null
+                        ],
+                        JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE
+                    ),
+                    ':new_values' => json_encode(
+                        [
+                            'publication_status' => $publicationStatus,
+                            'is_deleted' => $action === 'delete'
+                        ],
+                        JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE
+                    ),
+                    ':ip_address' => $_SERVER['REMOTE_ADDR'] ?? null
+                ]);
+            }
 
             $pdo->commit();
             $_SESSION['flash_message'] = 'Reply moderation saved.';

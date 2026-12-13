@@ -1,6 +1,6 @@
 <?php
 // auth/forgot_password_process.php
-session_start();
+require_once __DIR__ . '/../includes/bootstrap.php';
 require_once __DIR__ . '/../config/db.php';
 
 $mailConfigPath = __DIR__ . '/../config/mail_config.php';
