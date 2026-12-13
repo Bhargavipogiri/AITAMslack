@@ -353,6 +353,11 @@ body[data-theme="dark"] #ask-question-page {
     color: var(--text-primary);
 }
 
+html[data-theme="dark"] #ask-question-page .ask-question-heading h1,
+body[data-theme="dark"] #ask-question-page .ask-question-heading h1 {
+    color: #ffffff !important;
+}
+
 @media (max-width: 850px) {
     .ask-question-layout {
         grid-template-columns: minmax(0, 1fr);
