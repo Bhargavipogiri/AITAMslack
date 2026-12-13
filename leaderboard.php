@@ -1,4 +1,3 @@
-
 <?php
 
 require_once __DIR__ . '/includes/bootstrap.php';
@@ -202,7 +201,7 @@ function getRank(int $rank): string
         }
 
         /* =====================================
-           TOP THREE STUDENTS - UPDATED UI
+           TOP THREE STUDENTS - LIGHT & DARK THEME
         ===================================== */
 
         .podium-container {
@@ -218,17 +217,15 @@ function getRank(int $rank): string
             position: relative;
             min-height: 345px;
             padding: 45px 20px 25px;
-
             display: flex;
             flex-direction: column;
             align-items: center;
             justify-content: center;
-
             background: var(--lb-card);
-            border: 1px solid #dce3ed;
+            color: var(--lb-text);
+            border: 1px solid var(--lb-border);
             border-radius: 28px;
             text-align: center;
-
             box-shadow: 0 10px 25px rgba(20, 40, 70, 0.06);
             transition: all 0.3s ease;
         }
@@ -238,49 +235,74 @@ function getRank(int $rank): string
             box-shadow: 0 15px 30px rgba(20, 40, 70, 0.12);
         }
 
-        /* First Place */
-
+        /* First place - gold */
         .podium-card.first {
             min-height: 385px;
             background: #fffef3;
+            color: #253047;
             border: 2px solid #ead36b;
             box-shadow: 0 12px 25px rgba(218, 184, 55, 0.18);
         }
 
-        /* Second Place */
-
+        /* Second place - silver */
         .podium-card.second {
-            border: 1px solid #d8e0e9;
+            background: #f3f6fa;
+            color: #253047;
+            border: 1px solid #b8c5d4;
         }
 
-        /* Third Place */
-
+        /* Third place - bronze */
         .podium-card.third {
-            border: 1px solid #ead9c3;
+            background: #fbf3eb;
+            color: #3f3025;
+            border: 1px solid #d5a36d;
+        }
+
+        /* Dark theme podium backgrounds */
+        html[data-theme="dark"] .podium-card,
+        body[data-theme="dark"] .podium-card {
+            background: #172e4d;
+            color: #f1f5f9;
+            border-color: #385574;
+        }
+
+        html[data-theme="dark"] .podium-card.first,
+        body[data-theme="dark"] .podium-card.first {
+            background: #44391c;
+            color: #fff7d6;
+            border-color: #d9b84f;
+        }
+
+        html[data-theme="dark"] .podium-card.second,
+        body[data-theme="dark"] .podium-card.second {
+            background: #263b52;
+            color: #f1f5f9;
+            border-color: #8296ad;
+        }
+
+        html[data-theme="dark"] .podium-card.third,
+        body[data-theme="dark"] .podium-card.third {
+            background: #423126;
+            color: #fff1e2;
+            border-color: #bd8c5e;
         }
 
         /* Numeric Rank */
-
         .podium-medal {
             position: absolute;
             top: -23px;
             left: 50%;
             transform: translateX(-50%);
-
             width: 48px;
             height: 48px;
-
             display: flex;
             align-items: center;
             justify-content: center;
-
             border-radius: 50%;
-            background: #9aa9ba;
+            background: #8293a8;
             color: #ffffff;
-
             border: 4px solid var(--lb-card);
             box-shadow: 0 4px 10px rgba(0, 0, 0, 0.12);
-
             font-size: 19px;
             font-weight: 800;
         }
@@ -296,11 +318,10 @@ function getRank(int $rank): string
         }
 
         .podium-card.third .podium-medal {
-            background: #d5a36d;
+            background: #c58b53;
         }
 
         /* Student Avatar */
-
         .podium-avatar {
             width: 68px;
             height: 68px;
@@ -318,23 +339,26 @@ function getRank(int $rank): string
         }
 
         /* Position Label */
-
         .podium-position {
             margin: 0 0 10px !important;
-            color: #929292 !important;
+            color: #737f91 !important;
             font-size: 11px !important;
             font-weight: 800;
             letter-spacing: 1px;
             text-transform: uppercase;
         }
 
-        /* Student Name */
+        html[data-theme="dark"] .podium-position,
+        body[data-theme="dark"] .podium-position {
+            color: #c4d0df !important;
+        }
 
+        /* Student Name */
         .podium-card h3 {
             width: 100%;
             margin: 0 0 10px;
             overflow: hidden;
-            color: var(--lb-heading);
+            color: inherit;
             font-size: 19px;
             font-weight: 800;
             text-overflow: ellipsis;
@@ -342,29 +366,38 @@ function getRank(int $rank): string
         }
 
         /* Department Label */
-
         .podium-department {
             padding: 7px 14px;
             margin: 0 0 13px !important;
-            border: 1px solid #e5e7eb;
+            border: 1px solid #dce3ed;
             border-radius: 20px;
-            background: #ffffff;
-            color: #555555 !important;
+            background: #f1f5f9;
+            color: #334155 !important;
             font-size: 11px !important;
             font-weight: 600;
         }
 
-        /* Divider */
+        html[data-theme="dark"] .podium-department,
+        body[data-theme="dark"] .podium-department {
+            background: #263e5d;
+            color: #e2eaf5 !important;
+            border-color: #49617e;
+        }
 
+        /* Divider */
         .podium-divider {
             width: 72%;
             height: 1px;
             margin: 10px 0 17px;
-            background: #e5e7eb;
+            background: #dce3ed;
+        }
+
+        html[data-theme="dark"] .podium-divider,
+        body[data-theme="dark"] .podium-divider {
+            background: #526982;
         }
 
         /* Points */
-
         .points {
             color: var(--color-blue-600, #2563eb) !important;
             font-weight: 900;
@@ -377,12 +410,28 @@ function getRank(int $rank): string
             font-size: 42px !important;
         }
 
+        html[data-theme="dark"] .points,
+        body[data-theme="dark"] .points {
+            color: #7db7ff !important;
+        }
+
+        html[data-theme="dark"] .podium-card.first .points,
+        body[data-theme="dark"] .podium-card.first .points {
+            color: #ffd966 !important;
+        }
+
+        /* Points Label */
         .podium-points-label {
             margin: 5px 0 0 !important;
-            color: #999999 !important;
+            color: #737f91 !important;
             font-size: 10px !important;
             font-weight: 800;
             letter-spacing: 1px;
+        }
+
+        html[data-theme="dark"] .podium-points-label,
+        body[data-theme="dark"] .podium-points-label {
+            color: #c4d0df !important;
         }
 
         /* =====================================
