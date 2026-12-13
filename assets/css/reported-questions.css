@@ -442,6 +442,153 @@
     opacity: 1;
 }
 
+#userReportedQuestionModal .modal-content {
+    color: var(--text-primary);
+    background: var(--bg-surface);
+    border: 1px solid var(--border-default);
+    border-radius: var(--radius-lg);
+    max-height: calc(100vh - 1rem);
+}
+
+#userReportedQuestionModal .modal-dialog {
+    width: calc(100% - 1rem);
+    max-width: 760px;
+    margin: 0.5rem auto;
+}
+
+#userReportedQuestionModal .report-admin-modal-body {
+    padding: 14px 18px;
+    overflow-y: auto;
+}
+
+#userReportedQuestionModal .modal-header {
+    background: var(--bg-surface-muted);
+    border-bottom: 1px solid var(--border-default);
+}
+
+#userReportedQuestionModal .modal-title,
+#userReportedQuestionModal .modal-body h6 {
+    color: var(--text-primary);
+    font-weight: 650;
+}
+
+#userReportedQuestionModal .detail-row {
+    display: flex;
+    justify-content: space-between;
+    gap: 16px;
+    padding: 10px 0;
+    border-bottom: 1px solid var(--border-default);
+    font-size: 13px;
+}
+
+#userReportedQuestionModal .detail-row strong {
+    color: var(--text-primary);
+}
+
+#userReportedQuestionModal .detail-row span,
+#userReportedQuestionModal .detail-section p {
+    color: var(--text-secondary);
+    overflow-wrap: anywhere;
+}
+
+#userReportedQuestionModal .detail-section {
+    padding: 12px 0;
+    font-size: 13px;
+}
+
+#userReportedQuestionModal .detail-section p {
+    margin: 7px 0 0;
+    white-space: pre-wrap;
+}
+
+#userReportedQuestionModal hr {
+    border-color: var(--border-default);
+    opacity: 1;
+}
+
+#userReportedQuestionModal .form-select,
+#userReportedQuestionModal .form-control {
+    border-color: var(--border-default);
+    background-color: var(--bg-surface);
+    color: var(--text-primary);
+}
+
+.report-admin-section {
+    min-width: 0;
+}
+
+.report-admin-section h6 {
+    margin: 0 0 5px;
+    color: var(--text-primary);
+    font-size: 14px;
+    font-weight: 650;
+}
+
+.report-admin-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    column-gap: 18px;
+}
+
+.report-admin-grid .detail-row {
+    min-width: 0;
+    align-items: flex-start;
+    gap: 8px;
+    padding: 6px 0;
+}
+
+.report-admin-grid .detail-row strong {
+    flex: 0 0 42%;
+}
+
+.report-admin-grid .detail-row span {
+    flex: 1;
+    min-width: 0;
+}
+
+.report-admin-grid .detail-section {
+    min-width: 0;
+    padding: 6px 0;
+}
+
+.report-admin-grid .detail-section p {
+    margin-top: 4px;
+}
+
+.report-admin-wide {
+    grid-column: 1 / -1;
+}
+
+.report-admin-action-grid {
+    display: grid;
+    grid-template-columns: minmax(0, 0.9fr) minmax(0, 1.1fr);
+    gap: 12px;
+    align-items: start;
+}
+
+.report-admin-action-grid .mb-3 {
+    margin-bottom: 0 !important;
+}
+
+#userReportedQuestionModal hr {
+    margin: 10px 0;
+}
+
+@media (max-width: 575.98px) {
+    #userReportedQuestionModal .report-admin-modal-body {
+        padding: 12px;
+    }
+
+    .report-admin-grid,
+    .report-admin-action-grid {
+        grid-template-columns: minmax(0, 1fr);
+    }
+
+    .report-admin-wide {
+        grid-column: auto;
+    }
+}
+
 /* =====================================
    RESPONSIVE DESIGN
 ===================================== */

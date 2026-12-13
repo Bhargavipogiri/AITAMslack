@@ -105,7 +105,53 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 $_SESSION['flash_message'] = 'Unable to process the report action.';
             }
         }
-        header('Location: reported-questions.php');
+        $redirectParams = [];
+        $returnSearch = is_string($_POST['return_search'] ?? null)
+            ? trim($_POST['return_search'])
+            : '';
+        $returnDecision = is_string($_POST['return_decision'] ?? null)
+            ? strtoupper(trim($_POST['return_decision']))
+            : '';
+        $returnReportSearch = is_string($_POST['return_report_search'] ?? null)
+            ? trim($_POST['return_report_search'])
+            : '';
+        $returnReportStatus = is_string($_POST['return_report_status'] ?? null)
+            ? $_POST['return_report_status']
+            : '';
+
+        if ($returnSearch !== '') {
+            $redirectParams['search'] = $returnSearch;
+        }
+        if (in_array($returnDecision, ['REVIEW', 'REJECTED', 'FAILED'], true)) {
+            $redirectParams['decision'] = $returnDecision;
+        }
+        if ($returnReportSearch !== '') {
+            $redirectParams['report_search'] = $returnReportSearch;
+        }
+        if (in_array($returnReportStatus, ['pending', 'under_review', 'resolved', 'rejected'], true)) {
+            $redirectParams['report_status'] = $returnReportStatus;
+        }
+        foreach ([
+            'page' => 'return_page',
+            'per_page' => 'return_per_page',
+            'report_page' => 'return_report_page',
+            'report_per_page' => 'return_report_per_page',
+        ] as $parameter => $postKey) {
+            $value = filter_var(
+                $_POST[$postKey] ?? null,
+                FILTER_VALIDATE_INT,
+                ['options' => ['min_range' => 1]]
+            );
+            if ($value !== false) {
+                $redirectParams[$parameter] = $value;
+            }
+        }
+
+        $redirectUrl = 'reported-questions.php';
+        if ($redirectParams !== []) {
+            $redirectUrl .= '?' . http_build_query($redirectParams);
+        }
+        header('Location: ' . $redirectUrl . '#user-reported-questions');
         exit;
     }
 
@@ -148,6 +194,33 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
         if (in_array($returnDecision, ['REVIEW', 'REJECTED', 'FAILED'], true)) {
             $redirectParams['decision'] = $returnDecision;
+        }
+        $returnReportSearch = is_string($_POST['return_report_search'] ?? null)
+            ? trim($_POST['return_report_search'])
+            : '';
+        $returnReportStatus = is_string($_POST['return_report_status'] ?? null)
+            ? $_POST['return_report_status']
+            : '';
+        if ($returnReportSearch !== '') {
+            $redirectParams['report_search'] = $returnReportSearch;
+        }
+        if (in_array($returnReportStatus, ['pending', 'under_review', 'resolved', 'rejected'], true)) {
+            $redirectParams['report_status'] = $returnReportStatus;
+        }
+        foreach ([
+            'page' => 'return_page',
+            'per_page' => 'return_per_page',
+            'report_page' => 'return_report_page',
+            'report_per_page' => 'return_report_per_page',
+        ] as $parameter => $postKey) {
+            $value = filter_var(
+                $_POST[$postKey] ?? null,
+                FILTER_VALIDATE_INT,
+                ['options' => ['min_range' => 1]]
+            );
+            if ($value !== false) {
+                $redirectParams[$parameter] = $value;
+            }
         }
 
         $redirectUrl = 'reported-questions.php';
@@ -479,7 +552,83 @@ $reviewCount = (int)($stats['review_count'] ?? 0);
 $rejectedCount = (int)($stats['rejected_count'] ?? 0);
 $failedCount = (int)($stats['failed_count'] ?? 0);
 
-$userReportsStmt = $pdo->query(
+$userReportStatuses = ['pending', 'under_review', 'resolved', 'rejected'];
+$userReportSearch = is_string($_GET['report_search'] ?? null)
+    ? trim($_GET['report_search'])
+    : '';
+$userReportStatus = is_string($_GET['report_status'] ?? null)
+    ? trim($_GET['report_status'])
+    : '';
+if (!in_array($userReportStatus, $userReportStatuses, true)) {
+    $userReportStatus = '';
+}
+$userReportPage = filter_var($_GET['report_page'] ?? null, FILTER_VALIDATE_INT);
+$userReportPage = ($userReportPage && $userReportPage > 0) ? $userReportPage : 1;
+$requestedUserReportPageSize = filter_var(
+    $_GET['report_per_page'] ?? null,
+    FILTER_VALIDATE_INT
+);
+$userReportPerPage = in_array($requestedUserReportPageSize, $allowedPageSizes, true)
+    ? $requestedUserReportPageSize
+    : 10;
+
+$userReportsFromSql = "
+    FROM reported_questions rq
+    LEFT JOIN questions q ON q.id = rq.question_id
+    LEFT JOIN users reporter ON reporter.user_id = rq.reported_by
+    LEFT JOIN users author ON author.user_id = q.user_id
+";
+$userReportsWhereSql = ' WHERE 1 = 1';
+$userReportParams = [];
+
+if ($userReportSearch !== '') {
+    $userReportsWhereSql .= "
+        AND (
+            CAST(rq.id AS CHAR) LIKE :report_search_id
+            OR CAST(rq.question_id AS CHAR) LIKE :report_search_question_id
+            OR rq.reason LIKE :report_search_reason
+            OR rq.report_description LIKE :report_search_description
+            OR reporter.full_name LIKE :report_search_reporter
+            OR reporter.email LIKE :report_search_reporter_email
+            OR author.full_name LIKE :report_search_author
+            OR q.question_title LIKE :report_search_title
+            OR q.question_description LIKE :report_search_question
+        )
+    ";
+    $userReportSearchValue = '%' . $userReportSearch . '%';
+    foreach ([
+        ':report_search_id',
+        ':report_search_question_id',
+        ':report_search_reason',
+        ':report_search_description',
+        ':report_search_reporter',
+        ':report_search_reporter_email',
+        ':report_search_author',
+        ':report_search_title',
+        ':report_search_question',
+    ] as $parameter) {
+        $userReportParams[$parameter] = $userReportSearchValue;
+    }
+}
+
+if ($userReportStatus !== '') {
+    $userReportsWhereSql .= ' AND rq.report_status = :report_status';
+    $userReportParams[':report_status'] = $userReportStatus;
+}
+
+$userReportsCountStmt = $pdo->prepare(
+    'SELECT COUNT(*) ' . $userReportsFromSql . $userReportsWhereSql
+);
+$userReportsCountStmt->execute($userReportParams);
+$totalFilteredUserReports = (int)$userReportsCountStmt->fetchColumn();
+$totalUserReportPages = max(
+    1,
+    (int)ceil($totalFilteredUserReports / $userReportPerPage)
+);
+$userReportPage = min($userReportPage, $totalUserReportPages);
+$userReportOffset = ($userReportPage - 1) * $userReportPerPage;
+
+$userReportsStmt = $pdo->prepare(
     "SELECT
         rq.id,
         rq.question_id,
@@ -494,13 +643,18 @@ $userReportsStmt = $pdo->query(
         q.question_description,
         q.publication_status,
         reporter.full_name AS reporter_name,
-        author.full_name AS author_name
-     FROM reported_questions rq
-     LEFT JOIN questions q ON q.id = rq.question_id
-     LEFT JOIN users reporter ON reporter.user_id = rq.reported_by
-     LEFT JOIN users author ON author.user_id = q.user_id
-     ORDER BY rq.reported_at DESC, rq.id DESC"
+        reporter.email AS reporter_email,
+        author.user_id AS author_user_id,
+        author.full_name AS author_name,
+        author.email AS author_email,
+        author.department AS author_department,
+        author.role AS author_role,
+        author.status AS author_status
+     " . $userReportsFromSql . $userReportsWhereSql . "
+     ORDER BY rq.reported_at DESC, rq.id DESC
+     LIMIT $userReportPerPage OFFSET $userReportOffset"
 );
+$userReportsStmt->execute($userReportParams);
 $userReports = $userReportsStmt->fetchAll(PDO::FETCH_ASSOC);
 
 ?>
@@ -570,7 +724,7 @@ $userReports = $userReportsStmt->fetchAll(PDO::FETCH_ASSOC);
             overflow: hidden;
             border: 1px solid var(--border-default);
             border-radius: var(--radius-lg);
-            background: #fff;
+            background: var(--bg-surface);
             box-shadow: var(--shadow-lg);
         }
 
@@ -815,73 +969,257 @@ $userReports = $userReportsStmt->fetchAll(PDO::FETCH_ASSOC);
         </div>
 
 
-        <?php if (!empty($userReports)): ?>
-        <section class="reports-panel">
+        <section class="reports-panel" id="user-reported-questions">
             <div class="reports-panel-header">
                 <div>
                     <h4>User-Reported Questions</h4>
                     <p>Review reports submitted by users and manage the original question.</p>
                 </div>
+                <span class="report-status reviewed"><?= e($totalFilteredUserReports) ?> found</span>
             </div>
+
+            <form method="GET" class="report-filter-bar">
+                <input type="hidden" name="search" value="<?= e($search) ?>">
+                <input type="hidden" name="decision" value="<?= e($decision) ?>">
+                <input type="hidden" name="page" value="<?= e($page) ?>">
+                <input type="hidden" name="per_page" value="<?= e($perPage) ?>">
+                <input type="hidden" name="report_per_page" value="<?= e($userReportPerPage) ?>">
+                <div class="search-box">
+                    <i class="bi bi-search"></i>
+                    <input
+                        type="search"
+                        name="report_search"
+                        placeholder="Search question, reporter or reason..."
+                        value="<?= e($userReportSearch) ?>"
+                    >
+                </div>
+                <select name="report_status" aria-label="Filter user-reported question status">
+                    <option value="">All Statuses</option>
+                    <?php foreach ($userReportStatuses as $reportStatus): ?>
+                        <option
+                            value="<?= e($reportStatus) ?>"
+                            <?= $userReportStatus === $reportStatus ? 'selected' : '' ?>
+                        >
+                            <?= e(ucwords(str_replace('_', ' ', $reportStatus))) ?>
+                        </option>
+                    <?php endforeach; ?>
+                </select>
+                <button type="submit" class="filter-btn">
+                    <i class="bi bi-funnel"></i>
+                    Filter
+                </button>
+                <a
+                    href="reported-questions.php?<?= e(http_build_query([
+                        'search' => $search,
+                        'decision' => $decision,
+                        'page' => $page,
+                        'per_page' => $perPage,
+                        'report_per_page' => $userReportPerPage,
+                    ])) ?>#user-reported-questions"
+                    class="reset-btn"
+                >
+                    Reset
+                </a>
+            </form>
+
             <div class="table-responsive">
                 <table class="table reports-table">
                     <thead>
                         <tr>
-                            <th>Report</th>
-                            <th>Reported Content</th>
-                            <th>Reporter</th>
+                            <th>Report ID</th>
+                            <th>Question ID</th>
+                            <th>Reported By</th>
                             <th>Reason</th>
+                            <th>Reported Date</th>
                             <th>Status</th>
-                            <th>Date</th>
-                            <th>Actions</th>
+                            <th>User Actions</th>
+                            <th>Action</th>
                         </tr>
                     </thead>
                     <tbody>
+                    <?php if ($userReports !== []): ?>
                     <?php foreach ($userReports as $report): ?>
+                        <?php
+                        $reportStatusClass = match ($report['report_status']) {
+                            'pending' => 'pending',
+                            'under_review' => 'reviewed',
+                            'resolved' => 'resolved',
+                            'rejected' => 'dismissed',
+                            default => 'pending',
+                        };
+                        ?>
                         <tr>
-                            <td>#<?= e($report['id']) ?></td>
                             <td>
-                                <strong><?= e($report['question_title'] ?: 'Question unavailable') ?></strong>
-                                <div><?= e($report['question_description']) ?></div>
+                                #<?= e($report['id']) ?>
                             </td>
-                            <td><?= e($report['reporter_name'] ?: 'User #' . $report['reported_by']) ?></td>
                             <td>
-                                <strong><?= e($report['reason']) ?></strong>
-                                <?php if (!empty($report['report_description'])): ?>
-                                    <div><?= e($report['report_description']) ?></div>
+                                #<?= e($report['question_id']) ?>
+                                <div class="small text-muted"><?= e($report['publication_status']) ?></div>
+                            </td>
+                            <td>
+                                <div class="reporter-cell">
+                                    <strong><?= e($report['reporter_name'] ?: 'User #' . $report['reported_by']) ?></strong>
+                                    <small><?= e($report['reporter_email'] ?: 'Email unavailable') ?></small>
+                                </div>
+                            </td>
+                            <td><?= e($report['reason']) ?></td>
+                            <td>
+                                <?= !empty($report['reported_at'])
+                                    ? e(date('d M Y, h:i A', strtotime($report['reported_at'])))
+                                    : 'Not available' ?>
+                            </td>
+                            <td>
+                                <span class="report-status <?= e($reportStatusClass) ?>">
+                                    <?= e(ucwords(str_replace('_', ' ', $report['report_status']))) ?>
+                                </span>
+                            </td>
+                            <td>
+                                <?php if (!empty($report['author_user_id'])): ?>
+                                    <div class="user-action-buttons">
+                                        <button
+                                            type="button"
+                                            class="user-details-trigger"
+                                            title="View User Details"
+                                            aria-label="View user details"
+                                            data-name="<?= e($report['author_name']) ?>"
+                                            data-email="<?= e($report['author_email']) ?>"
+                                            data-role="<?= e($report['author_role']) ?>"
+                                            data-department="<?= e($report['author_department']) ?>"
+                                            data-phone="Not available"
+                                            data-user-id="<?= e($report['author_user_id']) ?>"
+                                            data-status="<?= e($report['author_status']) ?>"
+                                        >
+                                            <i class="bi bi-eye"></i>
+                                        </button>
+                                        <button
+                                            type="button"
+                                            class="restrict-user-btn"
+                                            title="<?= $report['author_status'] === 'blocked' ? 'Unblock User' : ($report['author_status'] !== 'active' ? 'User status cannot be changed' : ($report['author_role'] === 'admin' ? 'Administrator accounts cannot be restricted' : 'Restrict User')) ?>"
+                                            aria-label="<?= $report['author_status'] === 'blocked' ? 'Unblock User' : ($report['author_status'] !== 'active' ? 'User status cannot be changed' : ($report['author_role'] === 'admin' ? 'Administrator account restriction unavailable' : 'Restrict User')) ?>"
+                                            data-question-id="<?= e($report['question_id']) ?>"
+                                            data-name="<?= e($report['author_name']) ?>"
+                                            data-email="<?= e($report['author_email']) ?>"
+                                            data-status="<?= e($report['author_status']) ?>"
+                                            <?= !in_array($report['author_status'], ['active', 'blocked'], true) || $report['author_role'] === 'admin' || strcasecmp((string)$report['author_email'], (string)($_SESSION['admin_email'] ?? '')) === 0 ? 'disabled' : '' ?>
+                                        >
+                                            <i class="bi <?= $report['author_status'] === 'blocked' ? 'bi-person-check' : 'bi-person-slash' ?>"></i>
+                                        </button>
+                                    </div>
+                                <?php else: ?>
+                                    <span class="text-muted">Unavailable</span>
                                 <?php endif; ?>
                             </td>
-                            <td><?= e(ucwords(str_replace('_', ' ', $report['report_status']))) ?></td>
-                            <td><?= e($report['reported_at']) ?></td>
                             <td>
-                                <form method="POST" style="display:grid;gap:6px;">
-                                    <?= '<input type="hidden" name="csrf_token" value="' . e($_SESSION['csrf_token']) . '">' ?>
-                                    <input type="hidden" name="action" value="update_report_status">
-                                    <input type="hidden" name="report_id" value="<?= e($report['id']) ?>">
-                                    <select name="report_status" required>
-                                        <?php foreach (['pending','under_review','resolved','rejected'] as $status): ?>
-                                            <option value="<?= e($status) ?>" <?= $report['report_status'] === $status ? 'selected' : '' ?>><?= e(ucwords(str_replace('_',' ', $status))) ?></option>
-                                        <?php endforeach; ?>
-                                    </select>
-                                    <input name="admin_note" value="<?= e($report['admin_note']) ?>" placeholder="Admin note">
-                                    <button type="submit" class="action-btn resolve-btn">Update</button>
-                                </form>
-                                <?php if (!empty($report['question_id'])): ?>
-                                <form method="POST" onsubmit="return confirm('Delete this reported question permanently?');">
-                                    <?= '<input type="hidden" name="csrf_token" value="' . e($_SESSION['csrf_token']) . '">' ?>
-                                    <input type="hidden" name="action" value="delete_reported_question">
-                                    <input type="hidden" name="report_id" value="<?= e($report['id']) ?>">
-                                    <button type="submit" class="action-btn dismiss-btn">Delete Content</button>
-                                </form>
-                                <?php endif; ?>
+                                <div class="report-actions">
+                                    <button
+                                        type="button"
+                                        class="action-btn view-btn"
+                                        title="View report details"
+                                        aria-label="View report details"
+                                        data-bs-toggle="modal"
+                                        data-bs-target="#userReportedQuestionModal"
+                                        data-report-id="<?= e($report['id']) ?>"
+                                        data-question-id="<?= e($report['question_id']) ?>"
+                                        data-question-title="<?= e($report['question_title'] ?: 'Question unavailable') ?>"
+                                        data-question-description="<?= e($report['question_description'] ?: '') ?>"
+                                        data-reporter="<?= e($report['reporter_name'] ?: 'User #' . $report['reported_by']) ?>"
+                                        data-reporter-email="<?= e($report['reporter_email'] ?: 'Email unavailable') ?>"
+                                        data-author="<?= e($report['author_name'] ?: 'Unknown User') ?>"
+                                        data-reason="<?= e($report['reason']) ?>"
+                                        data-description="<?= e($report['report_description']) ?>"
+                                        data-status="<?= e($report['report_status']) ?>"
+                                        data-note="<?= e($report['admin_note']) ?>"
+                                        data-date="<?= e($report['reported_at']) ?>"
+                                        data-reviewed="<?= e($report['reviewed_at']) ?>"
+                                    >
+                                        <i class="bi bi-eye"></i>
+                                    </button>
+                                    <?php if (!empty($report['question_id'])): ?>
+                                        <form method="POST" onsubmit="return confirm('Delete this reported question permanently?');">
+                                            <input type="hidden" name="csrf_token" value="<?= e($_SESSION['csrf_token']) ?>">
+                                            <input type="hidden" name="action" value="delete_reported_question">
+                                            <input type="hidden" name="report_id" value="<?= e($report['id']) ?>">
+                                            <input type="hidden" name="return_search" value="<?= e($search) ?>">
+                                            <input type="hidden" name="return_decision" value="<?= e($decision) ?>">
+                                            <input type="hidden" name="return_page" value="<?= e($page) ?>">
+                                            <input type="hidden" name="return_per_page" value="<?= e($perPage) ?>">
+                                            <input type="hidden" name="return_report_search" value="<?= e($userReportSearch) ?>">
+                                            <input type="hidden" name="return_report_status" value="<?= e($userReportStatus) ?>">
+                                            <input type="hidden" name="return_report_page" value="<?= e($userReportPage) ?>">
+                                            <input type="hidden" name="return_report_per_page" value="<?= e($userReportPerPage) ?>">
+                                            <button type="submit" class="action-btn dismiss-btn" title="Delete content" aria-label="Delete content">
+                                                <i class="bi bi-trash"></i>
+                                            </button>
+                                        </form>
+                                    <?php endif; ?>
+                                </div>
                             </td>
                         </tr>
                     <?php endforeach; ?>
+                    <?php else: ?>
+                        <tr>
+                            <td colspan="8" class="empty-state">
+                                <i class="bi bi-inbox"></i>
+                                <p>No user-reported questions found.</p>
+                            </td>
+                        </tr>
+                    <?php endif; ?>
                     </tbody>
                 </table>
             </div>
+
+            <div class="admin-pagination">
+                <div class="admin-pagination-left">
+                    <form method="GET" class="admin-pagination-size">
+                        <input type="hidden" name="search" value="<?= e($search) ?>">
+                        <input type="hidden" name="decision" value="<?= e($decision) ?>">
+                        <input type="hidden" name="page" value="<?= e($page) ?>">
+                        <input type="hidden" name="per_page" value="<?= e($perPage) ?>">
+                        <input type="hidden" name="report_search" value="<?= e($userReportSearch) ?>">
+                        <input type="hidden" name="report_status" value="<?= e($userReportStatus) ?>">
+                        <label for="userQuestionReportsPerPage">Rows per page:</label>
+                        <select id="userQuestionReportsPerPage" name="report_per_page" onchange="this.form.submit()">
+                            <?php foreach ($allowedPageSizes as $pageSize): ?>
+                                <option value="<?= e($pageSize) ?>" <?= $userReportPerPage === $pageSize ? 'selected' : '' ?>>
+                                    <?= e($pageSize) ?>
+                                </option>
+                            <?php endforeach; ?>
+                        </select>
+                    </form>
+                    <span class="admin-pagination-summary">
+                        Showing <?= $totalFilteredUserReports > 0 ? e($userReportOffset + 1) : 0 ?>
+                        to <?= e(min($userReportOffset + $userReportPerPage, $totalFilteredUserReports)) ?>
+                        of <?= e($totalFilteredUserReports) ?> entries
+                    </span>
+                </div>
+                <nav class="admin-page-controls" aria-label="User-reported question pagination">
+                    <?php foreach ([
+                        'Previous' => $userReportPage - 1,
+                        'Next' => $userReportPage + 1,
+                    ] as $label => $targetPage): ?>
+                        <?php if (($label === 'Previous' && $userReportPage > 1) || ($label === 'Next' && $userReportPage < $totalUserReportPages)): ?>
+                            <a class="admin-pagination-link" href="?<?= e(http_build_query([
+                                'search' => $search,
+                                'decision' => $decision,
+                                'page' => $page,
+                                'per_page' => $perPage,
+                                'report_search' => $userReportSearch,
+                                'report_status' => $userReportStatus,
+                                'report_per_page' => $userReportPerPage,
+                                'report_page' => $targetPage,
+                            ])) ?>#user-reported-questions"><?= e($label) ?></a>
+                        <?php else: ?>
+                            <span class="admin-pagination-link is-disabled" aria-disabled="true"><?= e($label) ?></span>
+                        <?php endif; ?>
+                        <?php if ($label === 'Previous'): ?>
+                            <span class="admin-pagination-link is-current" aria-current="page">
+                                <?= e($userReportPage) ?> / <?= e($totalUserReportPages) ?>
+                            </span>
+                        <?php endif; ?>
+                    <?php endforeach; ?>
+                </nav>
+            </div>
         </section>
-        <?php endif; ?>
 
         <!-- QUESTIONS PANEL -->
 
@@ -906,6 +1244,10 @@ $userReports = $userReportsStmt->fetchAll(PDO::FETCH_ASSOC);
 
             <form method="GET" class="report-filter-bar">
                 <input type="hidden" name="per_page" value="<?= e($perPage) ?>">
+                <input type="hidden" name="report_search" value="<?= e($userReportSearch) ?>">
+                <input type="hidden" name="report_status" value="<?= e($userReportStatus) ?>">
+                <input type="hidden" name="report_page" value="<?= e($userReportPage) ?>">
+                <input type="hidden" name="report_per_page" value="<?= e($userReportPerPage) ?>">
 
                 <div class="search-box">
 
@@ -950,7 +1292,12 @@ $userReports = $userReportsStmt->fetchAll(PDO::FETCH_ASSOC);
                 </button>
 
 
-                <a href="reported-questions.php" class="reset-btn">
+                <a href="reported-questions.php?<?= e(http_build_query([
+                    'report_search' => $userReportSearch,
+                    'report_status' => $userReportStatus,
+                    'report_page' => $userReportPage,
+                    'report_per_page' => $userReportPerPage,
+                ])) ?>" class="reset-btn">
                     Reset
                 </a>
 
@@ -1289,6 +1636,10 @@ $userReports = $userReportsStmt->fetchAll(PDO::FETCH_ASSOC);
                     <form method="GET" class="admin-pagination-size">
                         <input type="hidden" name="search" value="<?= e($search) ?>">
                         <input type="hidden" name="decision" value="<?= e($decision) ?>">
+                        <input type="hidden" name="report_search" value="<?= e($userReportSearch) ?>">
+                        <input type="hidden" name="report_status" value="<?= e($userReportStatus) ?>">
+                        <input type="hidden" name="report_page" value="<?= e($userReportPage) ?>">
+                        <input type="hidden" name="report_per_page" value="<?= e($userReportPerPage) ?>">
                         <label for="reportedQuestionsPerPage">Rows per page:</label>
                         <select id="reportedQuestionsPerPage" name="per_page" onchange="this.form.submit()">
                             <?php foreach ($allowedPageSizes as $pageSize): ?>
@@ -1304,13 +1655,31 @@ $userReports = $userReportsStmt->fetchAll(PDO::FETCH_ASSOC);
                 </div>
                 <nav class="admin-page-controls" aria-label="Reported question pagination">
                     <?php if ($page > 1): ?>
-                        <a class="admin-pagination-link" href="?<?= e(http_build_query(['search' => $search, 'decision' => $decision, 'per_page' => $perPage, 'page' => $page - 1])) ?>">Previous</a>
+                        <a class="admin-pagination-link" href="?<?= e(http_build_query([
+                            'search' => $search,
+                            'decision' => $decision,
+                            'per_page' => $perPage,
+                            'page' => $page - 1,
+                            'report_search' => $userReportSearch,
+                            'report_status' => $userReportStatus,
+                            'report_page' => $userReportPage,
+                            'report_per_page' => $userReportPerPage,
+                        ])) ?>">Previous</a>
                     <?php else: ?>
                         <span class="admin-pagination-link is-disabled" aria-disabled="true">Previous</span>
                     <?php endif; ?>
                     <span class="admin-pagination-link is-current" aria-current="page"><?= e($page) ?> / <?= e($totalPages) ?></span>
                     <?php if ($page < $totalPages): ?>
-                        <a class="admin-pagination-link" href="?<?= e(http_build_query(['search' => $search, 'decision' => $decision, 'per_page' => $perPage, 'page' => $page + 1])) ?>">Next</a>
+                        <a class="admin-pagination-link" href="?<?= e(http_build_query([
+                            'search' => $search,
+                            'decision' => $decision,
+                            'per_page' => $perPage,
+                            'page' => $page + 1,
+                            'report_search' => $userReportSearch,
+                            'report_status' => $userReportStatus,
+                            'report_page' => $userReportPage,
+                            'report_per_page' => $userReportPerPage,
+                        ])) ?>">Next</a>
                     <?php else: ?>
                         <span class="admin-pagination-link is-disabled" aria-disabled="true">Next</span>
                     <?php endif; ?>
@@ -1365,8 +1734,83 @@ $userReports = $userReportsStmt->fetchAll(PDO::FETCH_ASSOC);
                     <input type="hidden" name="action" id="restrictionAction" value="restrict_user">
                     <input type="hidden" name="return_search" value="<?= e($search) ?>">
                     <input type="hidden" name="return_decision" value="<?= e($decision) ?>">
+                    <input type="hidden" name="return_page" value="<?= e($page) ?>">
+                    <input type="hidden" name="return_per_page" value="<?= e($perPage) ?>">
+                    <input type="hidden" name="return_report_search" value="<?= e($userReportSearch) ?>">
+                    <input type="hidden" name="return_report_status" value="<?= e($userReportStatus) ?>">
+                    <input type="hidden" name="return_report_page" value="<?= e($userReportPage) ?>">
+                    <input type="hidden" name="return_report_per_page" value="<?= e($userReportPerPage) ?>">
                     <button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal">Cancel</button>
                     <button type="submit" class="btn btn-danger" id="restrictionSubmit">Restrict User</button>
+                </div>
+            </form>
+        </div>
+    </div>
+</div>
+
+<div class="modal fade" id="userReportedQuestionModal" tabindex="-1" aria-labelledby="userReportedQuestionTitle" aria-hidden="true">
+    <div class="modal-dialog modal-lg modal-dialog-centered modal-dialog-scrollable">
+        <div class="modal-content">
+            <div class="modal-header">
+                <h5 class="modal-title" id="userReportedQuestionTitle">Reported Question Details</h5>
+                <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+            </div>
+            <form method="POST">
+                <div class="modal-body report-admin-modal-body">
+                    <section class="report-admin-section">
+                        <h6>Question Details</h6>
+                        <div class="report-admin-grid">
+                            <div class="detail-row"><strong>Report ID:</strong><span id="userReportDetailId"></span></div>
+                            <div class="detail-row"><strong>Question ID:</strong><span id="userReportQuestionId"></span></div>
+                            <div class="detail-section report-admin-wide"><strong>Question:</strong><p id="userReportQuestionTitle"></p></div>
+                            <div class="detail-section report-admin-wide"><strong>Description:</strong><p id="userReportQuestionDescription"></p></div>
+                        </div>
+                    </section>
+                    <hr>
+                    <section class="report-admin-section">
+                        <h6>Report Details</h6>
+                        <div class="report-admin-grid">
+                            <div class="detail-row"><strong>Reported By:</strong><span id="userReportReporter"></span></div>
+                            <div class="detail-row"><strong>Reporter Email:</strong><span id="userReportReporterEmail"></span></div>
+                            <div class="detail-row"><strong>Question Author:</strong><span id="userReportAuthor"></span></div>
+                            <div class="detail-row"><strong>Reason:</strong><span id="userReportReason"></span></div>
+                            <div class="detail-section report-admin-wide"><strong>Description:</strong><p id="userReportDescription"></p></div>
+                            <div class="detail-row"><strong>Reported Date:</strong><span id="userReportDate"></span></div>
+                            <div class="detail-row"><strong>Reviewed Date:</strong><span id="userReportReviewed"></span></div>
+                        </div>
+                    </section>
+                    <hr>
+                    <input type="hidden" name="csrf_token" value="<?= e($_SESSION['csrf_token']) ?>">
+                    <input type="hidden" name="action" value="update_report_status">
+                    <input type="hidden" name="report_id" id="userReportUpdateId">
+                    <input type="hidden" name="return_search" value="<?= e($search) ?>">
+                    <input type="hidden" name="return_decision" value="<?= e($decision) ?>">
+                    <input type="hidden" name="return_page" value="<?= e($page) ?>">
+                    <input type="hidden" name="return_per_page" value="<?= e($perPage) ?>">
+                    <input type="hidden" name="return_report_search" value="<?= e($userReportSearch) ?>">
+                    <input type="hidden" name="return_report_status" value="<?= e($userReportStatus) ?>">
+                    <input type="hidden" name="return_report_page" value="<?= e($userReportPage) ?>">
+                    <input type="hidden" name="return_report_per_page" value="<?= e($userReportPerPage) ?>">
+                    <div class="report-admin-action-grid">
+                        <div class="mb-3">
+                            <label for="userReportStatusSelect" class="form-label">Update Report Status</label>
+                            <select name="report_status" id="userReportStatusSelect" class="form-select" required>
+                                <?php foreach ($userReportStatuses as $reportStatus): ?>
+                                    <option value="<?= e($reportStatus) ?>">
+                                        <?= e(ucwords(str_replace('_', ' ', $reportStatus))) ?>
+                                    </option>
+                                <?php endforeach; ?>
+                            </select>
+                        </div>
+                        <div class="mb-3">
+                            <label for="userReportAdminNote" class="form-label">Admin Note</label>
+                            <textarea name="admin_note" id="userReportAdminNote" class="form-control" rows="2" placeholder="Enter admin remarks..."></textarea>
+                        </div>
+                    </div>
+                </div>
+                <div class="modal-footer">
+                    <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Close</button>
+                    <button type="submit" class="btn btn-primary">Update Report</button>
                 </div>
             </form>
         </div>
@@ -1455,9 +1899,7 @@ $userReports = $userReportsStmt->fetchAll(PDO::FETCH_ASSOC);
 
                 </div>
 
-
                 <hr>
-
 
                 <!-- AI MODERATION DETAILS -->
 
@@ -1509,6 +1951,7 @@ $userReports = $userReportsStmt->fetchAll(PDO::FETCH_ASSOC);
                     </p>
 
                 </div>
+
 
             </div>
 
@@ -1651,6 +2094,48 @@ document.addEventListener('DOMContentLoaded', function () {
 
 });
 
+</script>
+
+<script>
+document.addEventListener('DOMContentLoaded', function () {
+    const modal = document.getElementById('userReportedQuestionModal');
+
+    if (!modal) {
+        return;
+    }
+
+    modal.addEventListener('show.bs.modal', function (event) {
+        const button = event.relatedTarget;
+        if (!button) {
+            return;
+        }
+
+        const fields = {
+            userReportDetailId: 'reportId',
+            userReportQuestionId: 'questionId',
+            userReportQuestionTitle: 'questionTitle',
+            userReportQuestionDescription: 'questionDescription',
+            userReportReporter: 'reporter',
+            userReportReporterEmail: 'reporterEmail',
+            userReportAuthor: 'author',
+            userReportReason: 'reason',
+            userReportDescription: 'description',
+            userReportDate: 'date',
+            userReportReviewed: 'reviewed',
+        };
+
+        Object.keys(fields).forEach(function (fieldId) {
+            const element = document.getElementById(fieldId);
+            if (element) {
+                element.textContent = button.dataset[fields[fieldId]] || 'Not available';
+            }
+        });
+
+        document.getElementById('userReportUpdateId').value = button.dataset.reportId || '';
+        document.getElementById('userReportStatusSelect').value = button.dataset.status || 'pending';
+        document.getElementById('userReportAdminNote').value = button.dataset.note || '';
+    });
+});
 </script>
 
 </body>

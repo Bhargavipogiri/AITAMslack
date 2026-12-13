@@ -54,7 +54,7 @@ $profileImageUrl = user_avatar_url(is_string($profile_image) ? $profile_image : 
             <a href="question-history.php" class="cc-nav-link<?= $currentPage === 'question-history.php' ? ' active' : '' ?>"<?= $currentPage === 'question-history.php' ? ' aria-current="page"' : '' ?>>Questions</a>
             <!-- <a href="answer.php" class="cc-nav-link<?= $currentPage === 'answer.php' ? ' active' : '' ?>"<?= $currentPage === 'answer.php' ? ' aria-current="page"' : '' ?>>Answer</a> -->
             <a href="leaderboard.php" class="cc-nav-link<?= $currentPage === 'leaderboard.php' ? ' active' : '' ?>"<?= $currentPage === 'leaderboard.php' ? ' aria-current="page"' : '' ?>>Leaderboard</a>
-            <a href="report.php" class="cc-nav-link<?= $currentPage === 'report.php' ? ' active' : '' ?>"<?= $currentPage === 'report.php' ? ' aria-current="page"' : '' ?>>Report</a>
+            <a href="report.php" class="cc-nav-link<?= $currentPage === 'report.php' ? ' active' : '' ?>"<?= $currentPage === 'report.php' ? ' aria-current="page"' : '' ?>>Report an Issue</a>
             <a href="events.php" class="cc-nav-link<?= $currentPage === 'events.php' ? ' active' : '' ?>"<?= $currentPage === 'events.php' ? ' aria-current="page"' : '' ?>>Events</a>
             <a href="about.php" class="cc-nav-link<?= $currentPage === 'about.php' ? ' active' : '' ?>"<?= $currentPage === 'about.php' ? ' aria-current="page"' : '' ?>>About</a>
             
@@ -182,6 +182,10 @@ $profileImageUrl = user_avatar_url(is_string($profile_image) ? $profile_image : 
 <style>
 /* Import global design tokens */
 @import url("assets/css/root.css");
+
+html {
+    scrollbar-gutter: stable;
+}
 
 /* NAVBAR */
 .cc-navbar {

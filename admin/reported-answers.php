@@ -76,15 +76,165 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             throw new RuntimeException('Invalid request. Please refresh the page.');
         }
 
+        if (in_array($action, ['approve_ai_answer', 'reject_ai_answer'], true)) {
+            $answerId = filter_var(
+                $_POST['answer_id'] ?? null,
+                FILTER_VALIDATE_INT,
+                ['options' => ['min_range' => 1]]
+            );
+            if ($answerId === false) {
+                throw new RuntimeException('Invalid answer ID.');
+            }
+
+            $answerStatus = $action === 'approve_ai_answer'
+                ? 'APPROVED'
+                : 'REJECTED';
+
+            $pdo->beginTransaction();
+            $answerStmt = $pdo->prepare(
+                'SELECT question_id, publication_status
+                 FROM answers
+                 WHERE id = :id
+                 FOR UPDATE'
+            );
+            $answerStmt->execute([':id' => $answerId]);
+            $answer = $answerStmt->fetch(PDO::FETCH_ASSOC);
+            if (!$answer) {
+                throw new RuntimeException('Answer not found.');
+            }
+
+            $eligibleStatuses = $action === 'approve_ai_answer'
+                ? ['PENDING', 'REJECTED']
+                : ['PENDING', 'APPROVED'];
+            if (!in_array($answer['publication_status'], $eligibleStatuses, true)) {
+                throw new RuntimeException('The answer status changed. Refresh and try again.');
+            }
+
+            $aiEventStmt = $pdo->prepare(
+                "SELECT me.id
+                 FROM moderation_events me
+                 INNER JOIN (
+                    SELECT content_type, content_id, MAX(id) AS latest_id
+                    FROM moderation_events
+                    WHERE content_type = 'answer'
+                    GROUP BY content_type, content_id
+                 ) latest ON latest.latest_id = me.id
+                 WHERE me.content_type = 'answer'
+                   AND me.event_type = 'AI'
+                   AND me.content_id = :answer_id
+                   AND (
+                       me.ai_decision = 'REJECTED'
+                       OR (
+                           me.publication_status = 'PENDING'
+                           AND me.ai_decision IN ('REVIEW', 'FAILED')
+                       )
+                   )
+                 LIMIT 1"
+            );
+            $aiEventStmt->execute([':answer_id' => $answerId]);
+            if (!$aiEventStmt->fetchColumn()) {
+                throw new RuntimeException('This answer is no longer available for AI review.');
+            }
+
+            $updateAnswerStmt = $pdo->prepare(
+                'UPDATE answers
+                 SET publication_status = :status
+                 WHERE id = :id'
+            );
+            $updateAnswerStmt->execute([
+                ':status' => $answerStatus,
+                ':id' => $answerId,
+            ]);
+
+            if ($answerStatus === 'APPROVED') {
+                $questionUpdateStmt = $pdo->prepare(
+                    "UPDATE questions
+                     SET status = 'Answered'
+                     WHERE id = :question_id
+                       AND status = 'Pending'"
+                );
+                $questionUpdateStmt->execute([
+                    ':question_id' => (int)$answer['question_id'],
+                ]);
+            } else {
+                $questionUpdateStmt = $pdo->prepare(
+                    "UPDATE questions
+                     SET status = 'Pending'
+                     WHERE id = :question_id
+                       AND status = 'Answered'
+                       AND NOT EXISTS (
+                           SELECT 1
+                           FROM answers
+                           WHERE question_id = :approved_question_id
+                             AND publication_status = 'APPROVED'
+                       )"
+                );
+                $questionUpdateStmt->execute([
+                    ':question_id' => (int)$answer['question_id'],
+                    ':approved_question_id' => (int)$answer['question_id'],
+                ]);
+            }
+
+            $adminId = filter_var(
+                $_SESSION['admin_id'] ?? $_SESSION['user_id'] ?? null,
+                FILTER_VALIDATE_INT,
+                ['options' => ['min_range' => 1]]
+            );
+            if ($adminId === false) {
+                throw new RuntimeException('Unable to verify the administrator account.');
+            }
+
+            recordModerationEvent(
+                $pdo,
+                'answer',
+                (int)$answerId,
+                'ADMIN',
+                $answerStatus,
+                [],
+                (int)$adminId,
+                $answerStatus
+            );
+
+            $pdo->commit();
+            $_SESSION['report_message'] = $answerStatus === 'APPROVED'
+                ? 'Answer published successfully.'
+                : 'Answer hidden successfully.';
+
+            $redirectParams = [
+                'search' => (string)($_POST['return_search'] ?? ''),
+                'status' => (string)($_POST['return_status'] ?? ''),
+                'page' => (string)($_POST['return_page'] ?? '1'),
+                'per_page' => (string)($_POST['return_per_page'] ?? '10'),
+                'ai_search' => (string)($_POST['return_ai_search'] ?? ''),
+                'ai_decision' => (string)($_POST['return_ai_decision'] ?? ''),
+                'ai_page' => (string)($_POST['return_ai_page'] ?? '1'),
+                'ai_per_page' => (string)($_POST['return_ai_per_page'] ?? '10'),
+            ];
+            header('Location: reported-answers.php?' . http_build_query($redirectParams) . '#ai-flagged-answers');
+            exit;
+        }
+
         if (in_array($action, ['restrict_user', 'unrestrict_user'], true)) {
-            if ($reportId === false) {
-                throw new RuntimeException('Invalid report ID.');
+            $recordId = filter_var(
+                $_POST['record_id'] ?? null,
+                FILTER_VALIDATE_INT,
+                ['options' => ['min_range' => 1]]
+            );
+            $recordType = is_string($_POST['record_type'] ?? null)
+                ? $_POST['record_type']
+                : '';
+
+            if (
+                $recordId === false ||
+                !in_array($recordType, ['answer', 'reported_answer'], true)
+            ) {
+                throw new RuntimeException('Invalid content or user ID.');
             }
 
             $restrictionResult = update_user_restriction_from_record(
                 $pdo,
-                'reported_answer',
-                (int)$reportId,
+                $recordType,
+                (int)$recordId,
                 $action === 'restrict_user'
             );
             $_SESSION['report_message'] = $restrictionResult[1];
@@ -104,10 +254,25 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             if (in_array($returnStatus, $allowedStatuses, true)) {
                 $redirectParams['status'] = $returnStatus;
             }
+            foreach ([
+                'page' => 'return_page',
+                'per_page' => 'return_per_page',
+                'ai_search' => 'return_ai_search',
+                'ai_decision' => 'return_ai_decision',
+                'ai_page' => 'return_ai_page',
+                'ai_per_page' => 'return_ai_per_page',
+            ] as $parameter => $postKey) {
+                if (isset($_POST[$postKey]) && is_string($_POST[$postKey])) {
+                    $redirectParams[$parameter] = $_POST[$postKey];
+                }
+            }
 
             $redirectUrl = 'reported-answers.php';
             if ($redirectParams !== []) {
                 $redirectUrl .= '?' . http_build_query($redirectParams);
+            }
+            if ($recordType === 'answer') {
+                $redirectUrl .= '#ai-flagged-answers';
             }
 
             header('Location: ' . $redirectUrl);
@@ -297,11 +462,26 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     ) {
         $redirectParams['status'] = $_POST['return_status'];
     }
+    foreach ([
+        'page' => 'return_page',
+        'per_page' => 'return_per_page',
+        'ai_search' => 'return_ai_search',
+        'ai_decision' => 'return_ai_decision',
+        'ai_page' => 'return_ai_page',
+        'ai_per_page' => 'return_ai_per_page',
+    ] as $parameter => $postKey) {
+        if (isset($_POST[$postKey]) && is_string($_POST[$postKey])) {
+            $redirectParams[$parameter] = $_POST[$postKey];
+        }
+    }
 
     $redirectUrl = 'reported-answers.php';
 
     if (!empty($redirectParams)) {
         $redirectUrl .= '?' . http_build_query($redirectParams);
+    }
+    if (in_array($action, ['approve_ai_answer', 'reject_ai_answer'], true)) {
+        $redirectUrl .= '#ai-flagged-answers';
     }
 
     header('Location: ' . $redirectUrl);
@@ -341,6 +521,26 @@ $requestedPageSize = filter_var(
 );
 $perPage = in_array($requestedPageSize, $allowedPageSizes, true)
     ? $requestedPageSize
+    : 10;
+
+$aiSearch = is_string($_GET['ai_search'] ?? null)
+    ? trim($_GET['ai_search'])
+    : '';
+$allowedAiDecisions = ['REVIEW', 'REJECTED', 'FAILED'];
+$aiDecision = is_string($_GET['ai_decision'] ?? null)
+    ? strtoupper(trim($_GET['ai_decision']))
+    : '';
+if (!in_array($aiDecision, $allowedAiDecisions, true)) {
+    $aiDecision = '';
+}
+$aiPage = filter_var($_GET['ai_page'] ?? null, FILTER_VALIDATE_INT);
+$aiPage = ($aiPage && $aiPage > 0) ? $aiPage : 1;
+$requestedAiPageSize = filter_var(
+    $_GET['ai_per_page'] ?? null,
+    FILTER_VALIDATE_INT
+);
+$aiPerPage = in_array($requestedAiPageSize, $allowedPageSizes, true)
+    ? $requestedAiPageSize
     : 10;
 
 /* -------------------------------------------------
@@ -496,6 +696,116 @@ $stmt->execute($params);
 
 $reports = $stmt->fetchAll(PDO::FETCH_ASSOC);
 
+$aiQueueSql = "
+    SELECT
+        me.content_id AS answer_id,
+        me.ai_decision,
+        me.ai_reason,
+        me.ai_confidence,
+        me.created_at AS submitted_at,
+
+        a.answer_text,
+        a.publication_status AS answer_status,
+        q.question_title,
+
+        author.user_id AS author_user_id,
+        author.full_name AS author_name,
+        author.email AS author_email,
+        author.department AS author_department,
+        author.role AS author_role,
+        author.status AS author_status
+
+    FROM moderation_events me
+
+    INNER JOIN (
+        SELECT content_type, content_id, MAX(id) AS latest_id
+        FROM moderation_events
+        WHERE content_type = 'answer'
+        GROUP BY content_type, content_id
+    ) latest
+        ON latest.latest_id = me.id
+
+    INNER JOIN answers a
+        ON a.id = me.content_id
+
+    LEFT JOIN questions q
+        ON q.id = a.question_id
+
+    LEFT JOIN users author
+        ON author.user_id = a.user_id
+
+    WHERE me.content_type = 'answer'
+      AND me.event_type = 'AI'
+      AND (
+          me.ai_decision = 'REJECTED'
+          OR (
+              me.publication_status = 'PENDING'
+              AND me.ai_decision IN ('REVIEW', 'FAILED')
+          )
+      )
+";
+
+$aiStats = $pdo->query(
+    "SELECT
+        COUNT(*) AS total_flagged,
+        COALESCE(SUM(ai_decision = 'REVIEW'), 0) AS review_count,
+        COALESCE(SUM(ai_decision = 'REJECTED'), 0) AS rejected_count,
+        COALESCE(SUM(ai_decision = 'FAILED'), 0) AS failed_count
+     FROM (" . $aiQueueSql . ') flagged_answers'
+)->fetch(PDO::FETCH_ASSOC);
+
+$aiTotalFlagged = (int)($aiStats['total_flagged'] ?? 0);
+$aiReviewCount = (int)($aiStats['review_count'] ?? 0);
+$aiRejectedCount = (int)($aiStats['rejected_count'] ?? 0);
+$aiFailedCount = (int)($aiStats['failed_count'] ?? 0);
+
+$aiParams = [];
+if ($aiSearch !== '') {
+    $aiQueueSql .= "
+        AND (
+            CAST(a.id AS CHAR) LIKE :ai_search_id
+            OR a.answer_text LIKE :ai_search_answer
+            OR q.question_title LIKE :ai_search_question
+            OR author.full_name LIKE :ai_search_author
+            OR author.email LIKE :ai_search_email
+            OR me.ai_reason LIKE :ai_search_reason
+            OR me.category LIKE :ai_search_category
+        )
+    ";
+    $aiSearchValue = '%' . $aiSearch . '%';
+    $aiParams = [
+        ':ai_search_id' => $aiSearchValue,
+        ':ai_search_answer' => $aiSearchValue,
+        ':ai_search_question' => $aiSearchValue,
+        ':ai_search_author' => $aiSearchValue,
+        ':ai_search_email' => $aiSearchValue,
+        ':ai_search_reason' => $aiSearchValue,
+        ':ai_search_category' => $aiSearchValue,
+    ];
+}
+
+if ($aiDecision !== '') {
+    $aiQueueSql .= ' AND me.ai_decision = :ai_decision';
+    $aiParams[':ai_decision'] = $aiDecision;
+}
+
+$aiCountStmt = $pdo->prepare(
+    'SELECT COUNT(*) FROM (' . $aiQueueSql . ') filtered_ai_answers'
+);
+$aiCountStmt->execute($aiParams);
+$aiTotalFiltered = (int)$aiCountStmt->fetchColumn();
+$aiTotalPages = max(1, (int)ceil($aiTotalFiltered / $aiPerPage));
+$aiPage = min($aiPage, $aiTotalPages);
+$aiOffset = ($aiPage - 1) * $aiPerPage;
+
+$aiQueueSql .= "
+    ORDER BY me.created_at DESC, me.id DESC
+    LIMIT $aiPerPage OFFSET $aiOffset
+";
+$aiQueueStmt = $pdo->prepare($aiQueueSql);
+$aiQueueStmt->execute($aiParams);
+$aiAnswers = $aiQueueStmt->fetchAll(PDO::FETCH_ASSOC);
+
 ?>
 
 <!DOCTYPE html>
@@ -522,6 +832,7 @@ $reports = $stmt->fetchAll(PDO::FETCH_ASSOC);
     <link rel="stylesheet" href="../assets/css/root.css">
     <link rel="stylesheet" href="../assets/css/admin.css">
     <link rel="stylesheet" href="../assets/css/reported-answers.css">
+    <link rel="stylesheet" href="../assets/css/reported-questions.css">
 
     <style>
         .user-action-buttons {
@@ -563,7 +874,7 @@ $reports = $stmt->fetchAll(PDO::FETCH_ASSOC);
             overflow: hidden;
             border: 1px solid var(--border-default);
             border-radius: var(--radius-lg);
-            background: #fff;
+            background: var(--bg-surface);
             box-shadow: var(--shadow-lg);
         }
 
@@ -635,17 +946,17 @@ $reports = $stmt->fetchAll(PDO::FETCH_ASSOC);
         }
     </style>
     <style>
-        .admin-pagination { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:14px; padding:14px 18px; margin:0 0 18px; border:1px solid #e5e7eb; border-radius:0 0 10px 10px; background:#fff; box-shadow:0 4px 12px rgba(15,23,42,.06); }
+        .admin-pagination { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:14px; padding:14px 18px; margin:0 0 18px; border:1px solid var(--border-default); border-radius:0 0 10px 10px; background:var(--bg-surface); box-shadow:var(--shadow-sm); }
         .admin-pagination-left, .admin-page-controls, .admin-pagination-size { display:flex; align-items:center; gap:10px; }
-        .admin-pagination-left { flex-wrap:wrap; color:#475569; font-size:.9rem; }
+        .admin-pagination-left { flex-wrap:wrap; color:var(--text-secondary); font-size:.9rem; }
         .admin-pagination-size { margin:0; font-weight:600; white-space:nowrap; }
-        .admin-pagination-size select { min-width:72px; padding:6px 28px 6px 10px; border:1px solid #cbd5e1; border-radius:6px; background:#fff; color:#1e293b; }
+        .admin-pagination-size select { min-width:72px; padding:6px 28px 6px 10px; border:1px solid var(--border-default); border-radius:6px; background:var(--bg-surface); color:var(--text-primary); }
         .admin-pagination-summary { white-space:nowrap; }
         .admin-page-controls { justify-content:flex-end; gap:7px; }
-        .admin-pagination-link { display:inline-flex; min-width:40px; min-height:36px; align-items:center; justify-content:center; padding:6px 12px; border:1px solid #dbe2ea; border-radius:6px; background:#fff; color:#334155; font-size:.9rem; font-weight:600; text-decoration:none; }
-        .admin-pagination-link:hover { border-color:#94a3b8; color:#0f172a; }
-        .admin-pagination-link.is-current { border-color:#2563eb; background:#2563eb; color:#fff; }
-        .admin-pagination-link.is-disabled { background:#f8fafc; color:#94a3b8; cursor:not-allowed; opacity:.7; }
+        .admin-pagination-link { display:inline-flex; min-width:40px; min-height:36px; align-items:center; justify-content:center; padding:6px 12px; border:1px solid var(--border-default); border-radius:6px; background:var(--bg-surface); color:var(--text-secondary); font-size:.9rem; font-weight:600; text-decoration:none; }
+        .admin-pagination-link:hover { border-color:var(--border-strong); color:var(--text-primary); }
+        .admin-pagination-link.is-current { border-color:var(--color-primary); background:var(--color-primary); color:#fff; }
+        .admin-pagination-link.is-disabled { background:var(--bg-surface-muted); color:var(--text-muted); cursor:not-allowed; opacity:.7; }
         @media (max-width:575.98px) { .admin-pagination { align-items:stretch; padding:12px; } .admin-pagination-left { align-items:flex-start; flex-direction:column; gap:8px; } .admin-pagination-summary { white-space:normal; } .admin-page-controls { justify-content:space-between; } }
     </style>
 
@@ -659,19 +970,17 @@ $reports = $stmt->fetchAll(PDO::FETCH_ASSOC);
 
     <?php include "includes/topbar.php"; ?>
 
-    <main class="page-content">
+    <main class="page-content reported-page">
 
         <!-- PAGE HEADING -->
 
-        <div class="page-header">
+        <div class="page-heading reported-heading">
 
             <div>
 
                 <h2>Reported Answers</h2>
 
-                <p>
-                    Review and manage answers reported by users.
-                </p>
+                <p>Review answers flagged by AI moderation and users.</p>
 
             </div>
 
@@ -699,113 +1008,366 @@ $reports = $stmt->fetchAll(PDO::FETCH_ASSOC);
         <!-- SUMMARY CARDS -->
 
         <div class="report-stats">
-
             <div class="report-stat-card">
-
-                <span>Total Reports</span>
-
-                <h3><?= e($totalReports) ?></h3>
-
+                <div class="report-stat-icon total-icon"><i class="bi bi-shield-exclamation"></i></div>
+                <div><p>Total Reports</p><h3><?= e($totalReports) ?></h3></div>
             </div>
-
-            <div class="report-stat-card pending">
-
-                <span>Pending</span>
-
-                <h3><?= e($summary['pending']) ?></h3>
-
+            <div class="report-stat-card">
+                <div class="report-stat-icon pending-icon"><i class="bi bi-hourglass-split"></i></div>
+                <div><p>Pending</p><h3><?= e($summary['pending']) ?></h3></div>
             </div>
-
-            <div class="report-stat-card reviewed">
-
-                <span>Reviewed</span>
-
-                <h3><?= e($summary['reviewed']) ?></h3>
-
+            <div class="report-stat-card">
+                <div class="report-stat-icon reviewed-icon"><i class="bi bi-eye"></i></div>
+                <div><p>Reviewed</p><h3><?= e($summary['reviewed']) ?></h3></div>
             </div>
-
-            <div class="report-stat-card dismissed">
-
-                <span>Dismissed</span>
-
-                <h3><?= e($summary['dismissed']) ?></h3>
-
+            <div class="report-stat-card">
+                <div class="report-stat-icon dismissed-icon"><i class="bi bi-x-circle"></i></div>
+                <div><p>Dismissed</p><h3><?= e($summary['dismissed']) ?></h3></div>
             </div>
-
-            <div class="report-stat-card resolved">
-
-                <span>Resolved</span>
-
-                <h3><?= e($summary['resolved']) ?></h3>
-
+            <div class="report-stat-card">
+                <div class="report-stat-icon resolved-icon"><i class="bi bi-check-circle"></i></div>
+                <div><p>Resolved</p><h3><?= e($summary['resolved']) ?></h3></div>
             </div>
-
         </div>
 
-        <!-- SEARCH AND FILTER -->
+        <div class="report-stats">
+            <div class="report-stat-card">
+                <div class="report-stat-icon total-icon"><i class="bi bi-shield-exclamation"></i></div>
+                <div><p>AI-Flagged Answers</p><h3><?= e($aiTotalFlagged) ?></h3></div>
+            </div>
+            <div class="report-stat-card">
+                <div class="report-stat-icon pending-icon"><i class="bi bi-eye"></i></div>
+                <div><p>Needs Review</p><h3><?= e($aiReviewCount) ?></h3></div>
+            </div>
+            <div class="report-stat-card">
+                <div class="report-stat-icon dismissed-icon"><i class="bi bi-x-circle"></i></div>
+                <div><p>AI Rejected</p><h3><?= e($aiRejectedCount) ?></h3></div>
+            </div>
+            <div class="report-stat-card">
+                <div class="report-stat-icon resolved-icon"><i class="bi bi-exclamation-triangle"></i></div>
+                <div><p>Moderation Failed</p><h3><?= e($aiFailedCount) ?></h3></div>
+            </div>
+        </div>
 
-        <div class="report-toolbar">
+        <section class="reports-panel" id="ai-flagged-answers">
+            <div class="reports-panel-header">
+                <div>
+                    <h4>AI-Flagged Answers</h4>
+                    <p>Review AI moderation results and unpublished answer content.</p>
+                </div>
+                <span class="report-status reviewed"><?= e($aiTotalFiltered) ?> found</span>
+            </div>
 
-            <form method="GET" class="report-filter-form">
+            <form method="GET" class="report-filter-bar ai-moderation-filter">
+                <input type="hidden" name="search" value="<?= e($search) ?>">
+                <input type="hidden" name="status" value="<?= e($statusFilter) ?>">
+                <input type="hidden" name="page" value="<?= e($page) ?>">
                 <input type="hidden" name="per_page" value="<?= e($perPage) ?>">
+                <div class="search-box">
+                    <i class="bi bi-search"></i>
+                    <input type="search" name="ai_search"
+                        placeholder="Search AI-flagged answers, questions, authors or reason..."
+                        value="<?= e($aiSearch) ?>">
+                </div>
+                <select name="ai_decision" aria-label="Filter AI decision">
+                    <option value="">All AI Decisions</option>
+                    <?php foreach ($allowedAiDecisions as $aiDecisionOption): ?>
+                        <option value="<?= e($aiDecisionOption) ?>"
+                            <?= $aiDecision === $aiDecisionOption ? 'selected' : '' ?>>
+                            <?= e(ucfirst(strtolower($aiDecisionOption))) ?>
+                        </option>
+                    <?php endforeach; ?>
+                </select>
+                <input type="hidden" name="ai_per_page" value="<?= e($aiPerPage) ?>">
+                <button type="submit" class="filter-btn">
+                    <i class="bi bi-funnel"></i>
+                    Filter
+                </button>
+                <a class="reset-btn"
+                    href="reported-answers.php?<?= e(http_build_query([
+                        'search' => $search,
+                        'status' => $statusFilter,
+                        'page' => $page,
+                        'per_page' => $perPage,
+                    ])) ?>#ai-flagged-answers">Reset AI Filters</a>
+            </form>
 
-                <input
-                    type="text"
-                    name="search"
-                    placeholder="Search answer, question, reporter or reason..."
-                    value="<?= e($search) ?>"
-                >
+            <div class="table-responsive">
+                <table class="table reports-table ai-answers-table">
+                    <thead>
+                        <tr>
+                            <th>Answer ID</th>
+                            <th>Answer</th>
+                            <th>Question</th>
+                            <th>Author</th>
+                            <th>AI Decision</th>
+                            <th>Submitted Date</th>
+                            <th>User Actions</th>
+                            <th>Action</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                    <?php if ($aiAnswers !== []): ?>
+                        <?php foreach ($aiAnswers as $aiAnswer): ?>
+                            <?php
+                            $aiDecisionLabel = (string)($aiAnswer['ai_decision'] ?? 'Unknown');
+                            $aiBadgeClass = match ($aiDecisionLabel) {
+                                'REJECTED' => 'dismissed',
+                                'REVIEW' => 'reviewed',
+                                default => 'pending',
+                            };
+                            $submittedTimestamp = strtotime((string)($aiAnswer['submitted_at'] ?? ''));
+                            ?>
+                            <tr class="ai-answer-row">
+                                <td data-label="Answer ID">
+                                    #<?= e($aiAnswer['answer_id']) ?>
+                                    <div class="small text-muted"><?= e($aiAnswer['answer_status']) ?></div>
+                                </td>
+                                <td class="ai-answer-content" data-label="Answer"><?= e($aiAnswer['answer_text']) ?></td>
+                                <td data-label="Question"><?= e($aiAnswer['question_title'] ?: 'Question unavailable') ?></td>
+                                <td data-label="Author">
+                                    <div class="reporter-cell">
+                                        <strong><?= e($aiAnswer['author_name'] ?: 'Unknown User') ?></strong>
+                                        <small><?= e($aiAnswer['author_email'] ?: 'Email unavailable') ?></small>
+                                    </div>
+                                </td>
+                                <td data-label="AI Decision">
+                                    <span class="report-status <?= e($aiBadgeClass) ?>">
+                                        <?= e(ucfirst(strtolower($aiDecisionLabel))) ?>
+                                    </span>
+                                </td>
+                                <td data-label="Submitted Date">
+                                    <?= $submittedTimestamp !== false
+                                        ? e(date('d M Y, h:i A', $submittedTimestamp))
+                                        : 'Not available' ?>
+                                </td>
+                                <td data-label="User Actions">
+                                    <?php if (!empty($aiAnswer['author_user_id'])): ?>
+                                        <div class="user-action-buttons">
+                                            <button
+                                                type="button"
+                                                class="user-details-trigger"
+                                                title="View User Details"
+                                                aria-label="View user details"
+                                                data-name="<?= e($aiAnswer['author_name']) ?>"
+                                                data-email="<?= e($aiAnswer['author_email']) ?>"
+                                                data-role="<?= e($aiAnswer['author_role']) ?>"
+                                                data-department="<?= e($aiAnswer['author_department']) ?>"
+                                                data-phone="Not available"
+                                                data-user-id="<?= e($aiAnswer['author_user_id']) ?>"
+                                                data-status="<?= e($aiAnswer['author_status']) ?>"
+                                            >
+                                                <i class="bi bi-eye"></i>
+                                            </button>
+                                            <button
+                                                type="button"
+                                                class="restrict-user-btn"
+                                                title="<?= $aiAnswer['author_status'] === 'blocked' ? 'Unblock User' : ($aiAnswer['author_status'] !== 'active' ? 'User status cannot be changed' : ($aiAnswer['author_role'] === 'admin' ? 'Administrator accounts cannot be restricted' : 'Restrict User')) ?>"
+                                                aria-label="<?= $aiAnswer['author_status'] === 'blocked' ? 'Unblock User' : ($aiAnswer['author_status'] !== 'active' ? 'User status cannot be changed' : ($aiAnswer['author_role'] === 'admin' ? 'Administrator account restriction unavailable' : 'Restrict User')) ?>"
+                                                data-record-id="<?= e($aiAnswer['answer_id']) ?>"
+                                                data-record-type="answer"
+                                                data-name="<?= e($aiAnswer['author_name']) ?>"
+                                                data-email="<?= e($aiAnswer['author_email']) ?>"
+                                                data-status="<?= e($aiAnswer['author_status']) ?>"
+                                                <?= !in_array($aiAnswer['author_status'], ['active', 'blocked'], true) || $aiAnswer['author_role'] === 'admin' || strcasecmp((string)$aiAnswer['author_email'], (string)($_SESSION['admin_email'] ?? '')) === 0 ? 'disabled' : '' ?>
+                                            >
+                                                <i class="bi <?= $aiAnswer['author_status'] === 'blocked' ? 'bi-person-check' : 'bi-person-slash' ?>"></i>
+                                            </button>
+                                        </div>
+                                    <?php else: ?>
+                                        <span class="text-muted">Unavailable</span>
+                                    <?php endif; ?>
+                                </td>
+                                <td data-label="Action">
+                                    <div class="report-actions">
+                                        <button
+                                            type="button"
+                                            class="action-btn view-btn"
+                                            title="View answer details"
+                                            aria-label="View answer details"
+                                            data-bs-toggle="modal"
+                                            data-bs-target="#aiAnswerDetailsModal"
+                                            data-answer-id="<?= e($aiAnswer['answer_id']) ?>"
+                                            data-answer-text="<?= e($aiAnswer['answer_text']) ?>"
+                                            data-answer-status="<?= e($aiAnswer['answer_status']) ?>"
+                                            data-question="<?= e($aiAnswer['question_title'] ?: 'Question unavailable') ?>"
+                                            data-author="<?= e($aiAnswer['author_name'] ?: 'Unknown User') ?>"
+                                            data-author-email="<?= e($aiAnswer['author_email'] ?: 'Email unavailable') ?>"
+                                            data-ai-decision="<?= e($aiDecisionLabel) ?>"
+                                            data-ai-reason="<?= e($aiAnswer['ai_reason'] ?: 'No AI reason was recorded.') ?>"
+                                            data-ai-confidence="<?= is_numeric($aiAnswer['ai_confidence'] ?? null)
+                                                ? e(number_format((float)$aiAnswer['ai_confidence'] * 100, 1)) . '%'
+                                                : 'N/A' ?>"
+                                            data-submitted="<?= $submittedTimestamp !== false
+                                                ? e(date('d M Y, h:i A', $submittedTimestamp))
+                                                : 'Not available' ?>"
+                                        >
+                                            <i class="bi bi-eye"></i>
+                                        </button>
+
+                                        <?php foreach ([
+                                            'approve_ai_answer' => ['title' => 'Publish Answer', 'icon' => 'bi-check-lg', 'class' => 'resolve-btn', 'confirm' => 'Publish this answer?'],
+                                            'reject_ai_answer' => ['title' => 'Hide Answer', 'icon' => 'bi-x-lg', 'class' => 'dismiss-btn', 'confirm' => 'Hide this answer from users?'],
+                                        ] as $answerAction => $actionDetails): ?>
+                                            <form
+                                                method="POST"
+                                                onsubmit="return confirm(<?= e(json_encode($actionDetails['confirm'])) ?>);"
+                                            >
+                                                <input type="hidden" name="csrf_token" value="<?= e($_SESSION['csrf_token']) ?>">
+                                                <input type="hidden" name="action" value="<?= e($answerAction) ?>">
+                                                <input type="hidden" name="answer_id" value="<?= e($aiAnswer['answer_id']) ?>">
+                                                <input type="hidden" name="return_search" value="<?= e($search) ?>">
+                                                <input type="hidden" name="return_status" value="<?= e($statusFilter) ?>">
+                                                <input type="hidden" name="return_page" value="<?= e($page) ?>">
+                                                <input type="hidden" name="return_per_page" value="<?= e($perPage) ?>">
+                                                <input type="hidden" name="return_ai_search" value="<?= e($aiSearch) ?>">
+                                                <input type="hidden" name="return_ai_decision" value="<?= e($aiDecision) ?>">
+                                                <input type="hidden" name="return_ai_page" value="<?= e($aiPage) ?>">
+                                                <input type="hidden" name="return_ai_per_page" value="<?= e($aiPerPage) ?>">
+                                                <button
+                                                    type="submit"
+                                                    class="action-btn <?= e($actionDetails['class']) ?>"
+                                                    title="<?= e($actionDetails['title']) ?>"
+                                                    aria-label="<?= e($actionDetails['title']) ?>"
+                                                >
+                                                    <i class="bi <?= e($actionDetails['icon']) ?>"></i>
+                                                </button>
+                                            </form>
+                                        <?php endforeach; ?>
+                                    </div>
+                                </td>
+                            </tr>
+                        <?php endforeach; ?>
+                    <?php else: ?>
+                        <tr class="ai-answer-empty-row">
+                            <td colspan="8" class="empty-state">
+                                <i class="bi bi-inbox"></i>
+                                <p>No AI-flagged answers found.</p>
+                            </td>
+                        </tr>
+                    <?php endif; ?>
+                    </tbody>
+                </table>
+            </div>
+
+            <div class="admin-pagination">
+                <div class="admin-pagination-left">
+                    <form method="GET" class="admin-pagination-size">
+                        <input type="hidden" name="search" value="<?= e($search) ?>">
+                        <input type="hidden" name="status" value="<?= e($statusFilter) ?>">
+                        <input type="hidden" name="page" value="<?= e($page) ?>">
+                        <input type="hidden" name="per_page" value="<?= e($perPage) ?>">
+                        <input type="hidden" name="ai_search" value="<?= e($aiSearch) ?>">
+                        <input type="hidden" name="ai_decision" value="<?= e($aiDecision) ?>">
+                        <label for="aiAnswersPerPage">AI rows per page:</label>
+                        <select id="aiAnswersPerPage" name="ai_per_page" onchange="this.form.submit()">
+                            <?php foreach ($allowedPageSizes as $pageSize): ?>
+                                <option value="<?= e($pageSize) ?>"
+                                    <?= $aiPerPage === $pageSize ? 'selected' : '' ?>>
+                                    <?= e($pageSize) ?>
+                                </option>
+                            <?php endforeach; ?>
+                        </select>
+                    </form>
+                    <span class="admin-pagination-summary">
+                        Showing <?= $aiTotalFiltered > 0 ? e($aiOffset + 1) : 0 ?>
+                        to <?= e(min($aiOffset + $aiPerPage, $aiTotalFiltered)) ?>
+                        of <?= e($aiTotalFiltered) ?> AI-flagged answers
+                    </span>
+                </div>
+                <nav class="admin-page-controls" aria-label="AI-flagged answer pagination">
+                    <?php if ($aiPage > 1): ?>
+                        <a class="admin-pagination-link" href="?<?= e(http_build_query([
+                            'search' => $search,
+                            'status' => $statusFilter,
+                            'page' => $page,
+                            'per_page' => $perPage,
+                            'ai_search' => $aiSearch,
+                            'ai_decision' => $aiDecision,
+                            'ai_per_page' => $aiPerPage,
+                            'ai_page' => $aiPage - 1,
+                        ])) ?>#ai-flagged-answers">Previous</a>
+                    <?php else: ?>
+                        <span class="admin-pagination-link is-disabled" aria-disabled="true">Previous</span>
+                    <?php endif; ?>
+                    <span class="admin-pagination-link is-current" aria-current="page">
+                        <?= e($aiPage) ?> / <?= e($aiTotalPages) ?>
+                    </span>
+                    <?php if ($aiPage < $aiTotalPages): ?>
+                        <a class="admin-pagination-link" href="?<?= e(http_build_query([
+                            'search' => $search,
+                            'status' => $statusFilter,
+                            'page' => $page,
+                            'per_page' => $perPage,
+                            'ai_search' => $aiSearch,
+                            'ai_decision' => $aiDecision,
+                            'ai_per_page' => $aiPerPage,
+                            'ai_page' => $aiPage + 1,
+                        ])) ?>#ai-flagged-answers">Next</a>
+                    <?php else: ?>
+                        <span class="admin-pagination-link is-disabled" aria-disabled="true">Next</span>
+                    <?php endif; ?>
+                </nav>
+            </div>
+        </section>
+
+        <section class="reports-panel">
+            <div class="reports-panel-header">
+                <div>
+                    <h4>User-Reported Answers</h4>
+                    <p>Review reports submitted by users and manage reported answers.</p>
+                </div>
+                <span class="report-status reviewed"><?= e($totalFilteredReports) ?> found</span>
+            </div>
+
+            <form method="GET" class="report-filter-bar">
+                <input type="hidden" name="per_page" value="<?= e($perPage) ?>">
+                <input type="hidden" name="ai_search" value="<?= e($aiSearch) ?>">
+                <input type="hidden" name="ai_decision" value="<?= e($aiDecision) ?>">
+                <input type="hidden" name="ai_per_page" value="<?= e($aiPerPage) ?>">
+                <input type="hidden" name="ai_page" value="<?= e($aiPage) ?>">
+
+                <div class="search-box">
+                    <i class="bi bi-search"></i>
+                    <input
+                        type="search"
+                        name="search"
+                        placeholder="Search answer, question, reporter or reason..."
+                        value="<?= e($search) ?>"
+                    >
+                </div>
 
                 <select name="status">
-
                     <option value="">All Statuses</option>
-
                     <?php foreach ($allowedStatuses as $s): ?>
-
                         <option
                             value="<?= e($s) ?>"
                             <?= $statusFilter === $s ? 'selected' : '' ?>
                         >
                             <?= e(ucfirst($s)) ?>
                         </option>
-
                     <?php endforeach; ?>
-
                 </select>
 
                 <button type="submit" class="filter-btn">
-
-                    <i class="bi bi-search"></i>
-
-                    Search
-
+                    <i class="bi bi-funnel"></i>
+                    Filter
                 </button>
 
-                <a href="reported-answers.php" class="reset-btn">
+                <a href="reported-answers.php?<?= e(http_build_query([
+                    'ai_search' => $aiSearch,
+                    'ai_decision' => $aiDecision,
+                    'ai_per_page' => $aiPerPage,
+                    'ai_page' => $aiPage,
+                    'per_page' => $perPage,
+                ])) ?>" class="reset-btn">
                     Reset
                 </a>
-
             </form>
-
-        </div>
-
-        <!-- REPORTS TABLE -->
-
-        <div class="report-table-container">
-
-            <div class="table-heading">
-
-                <h3>Reported Answers List</h3>
-
-                <span>
-                    <?= e($totalFilteredReports) ?> reports found
-                </span>
-
-            </div>
 
             <div class="table-responsive">
 
-                <table class="report-table">
+                <table class="table reports-table">
 
                     <thead>
 
@@ -829,6 +1391,16 @@ $reports = $stmt->fetchAll(PDO::FETCH_ASSOC);
                     <?php if (!empty($reports)): ?>
 
                         <?php foreach ($reports as $report): ?>
+
+                            <?php
+                            $reportStatusClass = match ($report['report_status']) {
+                                'pending' => 'pending',
+                                'under_review' => 'reviewed',
+                                'resolved' => 'resolved',
+                                'rejected' => 'dismissed',
+                                default => 'pending',
+                            };
+                            ?>
 
                             <tr>
 
@@ -896,10 +1468,8 @@ $reports = $stmt->fetchAll(PDO::FETCH_ASSOC);
 
                                 <td>
 
-                                    <span class="status-badge <?= e($report['report_status']) ?>">
-
-                                        <?= e(ucfirst($report['report_status'])) ?>
-
+                                    <span class="report-status <?= e($reportStatusClass) ?>">
+                                        <?= e(ucwords(str_replace('_', ' ', $report['report_status']))) ?>
                                     </span>
 
                                 </td>
@@ -928,7 +1498,8 @@ $reports = $stmt->fetchAll(PDO::FETCH_ASSOC);
                                                 class="restrict-user-btn"
                                                 title="<?= $report['author_status'] === 'blocked' ? 'Unblock User' : ($report['author_status'] !== 'active' ? 'User status cannot be changed' : ($report['author_role'] === 'admin' ? 'Administrator accounts cannot be restricted' : 'Restrict User')) ?>"
                                                 aria-label="<?= $report['author_status'] === 'blocked' ? 'Unblock User' : ($report['author_status'] !== 'active' ? 'User status cannot be changed' : ($report['author_role'] === 'admin' ? 'Administrator account restriction unavailable' : 'Restrict User')) ?>"
-                                                data-report-id="<?= e($report['report_id']) ?>"
+                                                data-record-id="<?= e($report['report_id']) ?>"
+                                                data-record-type="reported_answer"
                                                 data-name="<?= e($report['author_name']) ?>"
                                                 data-email="<?= e($report['author_email']) ?>"
                                                 data-status="<?= e($report['author_status']) ?>"
@@ -944,10 +1515,13 @@ $reports = $stmt->fetchAll(PDO::FETCH_ASSOC);
                                 </td>
 
                                 <td>
+                                    <div class="report-actions">
 
                                     <button
                                         type="button"
-                                        class="view-report-btn"
+                                        class="action-btn view-btn"
+                                        title="View report details"
+                                        aria-label="View report details"
 
                                         data-bs-toggle="modal"
                                         data-bs-target="#reportDetailsModal"
@@ -980,28 +1554,21 @@ $reports = $stmt->fetchAll(PDO::FETCH_ASSOC);
                                         data-ai-confidence="<?= e($report['ai_confidence']) ?>"
                                         data-ai-model="<?= e($report['ai_model']) ?>"
                                         data-api-status="<?= e($report['api_status']) ?>"
-                                    >
-
-                                        <i class="bi bi-eye"></i>
-
-                                        View Details
-
-                                    </button>
+                                    ><i class="bi bi-eye"></i></button>
 
                                     <form
                                         method="POST"
                                         onsubmit="return confirm('Delete this reported answer permanently?');"
-                                        style="display:inline;"
                                     >
                                         <input type="hidden" name="csrf_token" value="<?= e($_SESSION['csrf_token']) ?>">
                                         <input type="hidden" name="action" value="delete_reported_answer">
                                         <input type="hidden" name="report_id" value="<?= e($report['report_id']) ?>">
-                                        <button type="submit" class="view-report-btn" style="border:1px solid #dc3545;color:#dc3545;">
+                                        <button type="submit" class="action-btn dismiss-btn" title="Delete content" aria-label="Delete content">
                                             <i class="bi bi-trash"></i>
-                                            Delete Content
                                         </button>
                                     </form>
 
+                                    </div>
                                 </td>
 
                             </tr>
@@ -1012,7 +1579,7 @@ $reports = $stmt->fetchAll(PDO::FETCH_ASSOC);
 
                         <tr>
 
-                            <td colspan="8" class="empty-message">
+                            <td colspan="8" class="empty-state">
 
                                 <i class="bi bi-inbox"></i>
 
@@ -1035,6 +1602,10 @@ $reports = $stmt->fetchAll(PDO::FETCH_ASSOC);
                     <form method="GET" class="admin-pagination-size">
                         <input type="hidden" name="search" value="<?= e($search) ?>">
                         <input type="hidden" name="status" value="<?= e($statusFilter) ?>">
+                        <input type="hidden" name="ai_search" value="<?= e($aiSearch) ?>">
+                        <input type="hidden" name="ai_decision" value="<?= e($aiDecision) ?>">
+                        <input type="hidden" name="ai_per_page" value="<?= e($aiPerPage) ?>">
+                        <input type="hidden" name="ai_page" value="<?= e($aiPage) ?>">
                         <label for="reportedAnswersPerPage">Rows per page:</label>
                         <select id="reportedAnswersPerPage" name="per_page" onchange="this.form.submit()">
                             <?php foreach ($allowedPageSizes as $pageSize): ?>
@@ -1050,20 +1621,37 @@ $reports = $stmt->fetchAll(PDO::FETCH_ASSOC);
                 </div>
                 <nav class="admin-page-controls" aria-label="Reported answer pagination">
                     <?php if ($page > 1): ?>
-                        <a class="admin-pagination-link" href="?<?= e(http_build_query(['search' => $search, 'status' => $statusFilter, 'per_page' => $perPage, 'page' => $page - 1])) ?>">Previous</a>
+                        <a class="admin-pagination-link" href="?<?= e(http_build_query([
+                            'search' => $search,
+                            'status' => $statusFilter,
+                            'per_page' => $perPage,
+                            'page' => $page - 1,
+                            'ai_search' => $aiSearch,
+                            'ai_decision' => $aiDecision,
+                            'ai_per_page' => $aiPerPage,
+                            'ai_page' => $aiPage,
+                        ])) ?>">Previous</a>
                     <?php else: ?>
                         <span class="admin-pagination-link is-disabled" aria-disabled="true">Previous</span>
                     <?php endif; ?>
                     <span class="admin-pagination-link is-current" aria-current="page"><?= e($page) ?> / <?= e($totalPages) ?></span>
                     <?php if ($page < $totalPages): ?>
-                        <a class="admin-pagination-link" href="?<?= e(http_build_query(['search' => $search, 'status' => $statusFilter, 'per_page' => $perPage, 'page' => $page + 1])) ?>">Next</a>
+                        <a class="admin-pagination-link" href="?<?= e(http_build_query([
+                            'search' => $search,
+                            'status' => $statusFilter,
+                            'per_page' => $perPage,
+                            'page' => $page + 1,
+                            'ai_search' => $aiSearch,
+                            'ai_decision' => $aiDecision,
+                            'ai_per_page' => $aiPerPage,
+                            'ai_page' => $aiPage,
+                        ])) ?>">Next</a>
                     <?php else: ?>
                         <span class="admin-pagination-link is-disabled" aria-disabled="true">Next</span>
                     <?php endif; ?>
                 </nav>
             </div>
-
-        </div>
+            </section>
 
     </main>
 
@@ -1106,14 +1694,45 @@ $reports = $stmt->fetchAll(PDO::FETCH_ASSOC);
                 </div>
                 <div class="modal-footer">
                     <input type="hidden" name="csrf_token" value="<?= e($_SESSION['csrf_token']) ?>">
-                    <input type="hidden" name="report_id" id="restrictionReportId">
+                    <input type="hidden" name="record_id" id="restrictionRecordId">
+                    <input type="hidden" name="record_type" id="restrictionRecordType">
                     <input type="hidden" name="action" id="restrictionAction" value="restrict_user">
                     <input type="hidden" name="return_search" value="<?= e($search) ?>">
                     <input type="hidden" name="return_status" value="<?= e($statusFilter) ?>">
+                    <input type="hidden" name="return_page" value="<?= e($page) ?>">
+                    <input type="hidden" name="return_per_page" value="<?= e($perPage) ?>">
+                    <input type="hidden" name="return_ai_search" value="<?= e($aiSearch) ?>">
+                    <input type="hidden" name="return_ai_decision" value="<?= e($aiDecision) ?>">
+                    <input type="hidden" name="return_ai_page" value="<?= e($aiPage) ?>">
+                    <input type="hidden" name="return_ai_per_page" value="<?= e($aiPerPage) ?>">
                     <button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal">Cancel</button>
                     <button type="submit" class="btn btn-danger" id="restrictionSubmit">Restrict User</button>
                 </div>
             </form>
+        </div>
+    </div>
+</div>
+
+<div class="modal fade" id="aiAnswerDetailsModal" tabindex="-1" aria-labelledby="aiAnswerDetailsTitle" aria-hidden="true">
+    <div class="modal-dialog modal-lg modal-dialog-centered">
+        <div class="modal-content">
+            <div class="modal-header">
+                <h5 class="modal-title" id="aiAnswerDetailsTitle">AI-Flagged Answer Details</h5>
+                <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+            </div>
+            <div class="modal-body">
+                <div class="detail-row"><strong>Answer ID:</strong><span id="aiDetailAnswerId"></span></div>
+                <div class="detail-row"><strong>Publication Status:</strong><span id="aiDetailAnswerStatus"></span></div>
+                <div class="detail-section"><strong>Question:</strong><p id="aiDetailQuestion"></p></div>
+                <div class="detail-section"><strong>Answer:</strong><p id="aiDetailAnswerText"></p></div>
+                <div class="detail-row"><strong>Author:</strong><span id="aiDetailAuthor"></span></div>
+                <div class="detail-row"><strong>Author Email:</strong><span id="aiDetailAuthorEmail"></span></div>
+                <hr>
+                <div class="detail-row"><strong>AI Decision:</strong><span id="aiDetailDecision"></span></div>
+                <div class="detail-section"><strong>AI Reason:</strong><p id="aiDetailReason"></p></div>
+                <div class="detail-row"><strong>Confidence:</strong><span id="aiDetailConfidence"></span></div>
+                <div class="detail-row"><strong>Submitted:</strong><span id="aiDetailSubmitted"></span></div>
+            </div>
         </div>
     </div>
 </div>
@@ -1126,7 +1745,7 @@ $reports = $stmt->fetchAll(PDO::FETCH_ASSOC);
     aria-hidden="true"
 >
 
-    <div class="modal-dialog modal-lg modal-dialog-centered">
+    <div class="modal-dialog modal-lg modal-dialog-centered modal-dialog-scrollable">
 
         <div class="modal-content">
 
@@ -1149,9 +1768,11 @@ $reports = $stmt->fetchAll(PDO::FETCH_ASSOC);
 
             <!-- MODAL BODY -->
 
-            <div class="modal-body">
+            <div class="modal-body report-admin-modal-body">
 
+                <section class="report-admin-section">
                 <h6>Answer Details</h6>
+                <div class="report-admin-grid">
 
                 <div class="detail-row">
 
@@ -1200,10 +1821,14 @@ $reports = $stmt->fetchAll(PDO::FETCH_ASSOC);
                     <span id="detailAuthorEmail"></span>
 
                 </div>
+                </div>
+                </section>
 
                 <hr>
 
+                <section class="report-admin-section">
                 <h6>AI Moderation Details</h6>
+                <div class="report-admin-grid">
 
                 <div class="detail-row">
 
@@ -1252,10 +1877,14 @@ $reports = $stmt->fetchAll(PDO::FETCH_ASSOC);
                     <p id="detailAIReason"></p>
 
                 </div>
+                </div>
+                </section>
 
                 <hr>
 
+                <section class="report-admin-section">
                 <h6>Report Details</h6>
+                <div class="report-admin-grid">
 
                 <div class="detail-row">
 
@@ -1312,6 +1941,8 @@ $reports = $stmt->fetchAll(PDO::FETCH_ASSOC);
                     <span id="detailReviewed"></span>
 
                 </div>
+                </div>
+                </section>
 
                 <hr>
 
@@ -1343,6 +1974,7 @@ $reports = $stmt->fetchAll(PDO::FETCH_ASSOC);
                         value="<?= e($statusFilter) ?>"
                     >
 
+                    <div class="report-admin-action-grid">
                     <div class="mb-3">
 
                         <label
@@ -1392,10 +2024,11 @@ $reports = $stmt->fetchAll(PDO::FETCH_ASSOC);
                             name="admin_note"
                             id="adminNote"
                             class="form-control"
-                            rows="3"
+                            rows="2"
                             placeholder="Enter admin remarks..."
                         ></textarea>
 
+                    </div>
                     </div>
 
                     <div class="modal-footer">
@@ -1461,7 +2094,8 @@ document.addEventListener('DOMContentLoaded', function () {
             document.getElementById('restrictionUserName').textContent = button.dataset.name || '';
             document.getElementById('restrictionUserEmail').textContent = button.dataset.email || '';
             restrictionSubmit.disabled = false;
-            document.getElementById('restrictionReportId').value = button.dataset.reportId || '';
+            document.getElementById('restrictionRecordId').value = button.dataset.recordId || '';
+            document.getElementById('restrictionRecordType').value = button.dataset.recordType || 'reported_answer';
             const unrestricting = button.dataset.status === 'blocked';
             restrictionAction.value = unrestricting ? 'unrestrict_user' : 'restrict_user';
             restrictionTitle.textContent = unrestricting ? 'Unblock User' : 'Restrict User';
@@ -1483,6 +2117,44 @@ document.addEventListener('DOMContentLoaded', function () {
 
         restrictionSubmit.disabled = true;
         restrictionSubmit.textContent = 'Processing...';
+    });
+});
+</script>
+
+<script>
+document.addEventListener('DOMContentLoaded', function () {
+    const modal = document.getElementById('aiAnswerDetailsModal');
+
+    if (!modal) {
+        return;
+    }
+
+    const fields = {
+        aiDetailAnswerId: 'answerId',
+        aiDetailAnswerStatus: 'answerStatus',
+        aiDetailQuestion: 'question',
+        aiDetailAnswerText: 'answerText',
+        aiDetailAuthor: 'author',
+        aiDetailAuthorEmail: 'authorEmail',
+        aiDetailDecision: 'aiDecision',
+        aiDetailReason: 'aiReason',
+        aiDetailConfidence: 'aiConfidence',
+        aiDetailSubmitted: 'submitted',
+    };
+
+    modal.addEventListener('show.bs.modal', function (event) {
+        const button = event.relatedTarget;
+
+        if (!button) {
+            return;
+        }
+
+        Object.keys(fields).forEach(function (fieldId) {
+            const element = document.getElementById(fieldId);
+            if (element) {
+                element.textContent = button.dataset[fields[fieldId]] || 'Not available';
+            }
+        });
     });
 });
 </script>
