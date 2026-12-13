@@ -272,7 +272,6 @@ $formatDate = static function ($value): string {
                             <h2><?= e($question['question_title']) ?></h2>
                             <p><?= e($question['question_description']) ?></p>
                             <div class="card-meta">
-                                <span>♡ 0 Likes</span>
                                 <span>○ <?= e((string)$question['reply_count']) ?> Replies</span>
                                 <time class="card-date" datetime="<?= e((string)$question['created_at']) ?>"><?= e($formatDate($question['created_at'])) ?></time>
                             </div>
