@@ -198,6 +198,35 @@ require_once __DIR__ . '/includes/bootstrap.php';
 [data-theme="dark"] .terms-header h1 {
     color: #FFFFFF !important;
 }
+
+
+/* BACK TO HOME BUTTON - LIGHT MODE FIX */
+[data-theme="light"] .terms-back,
+html:not([data-theme="dark"]) .terms-back {
+    display: inline-block !important;
+    background: #1d4ed8 !important;
+    color: #ffffff !important;
+    text-decoration: none !important;
+    visibility: visible !important;
+    opacity: 1 !important;
+}
+
+/* BACK TO HOME BUTTON - DARK MODE */
+[data-theme="dark"] .terms-back {
+    display: inline-block !important;
+    background: #2563eb !important;
+    color: #ffffff !important;
+    text-decoration: none !important;
+    visibility: visible !important;
+    opacity: 1 !important;
+}
+
+/* BUTTON HOVER */
+.terms-back:hover {
+    background: #1e40af !important;
+    color: #ffffff !important;
+}
+
     </style>
 
 </head>
@@ -472,9 +501,17 @@ require_once __DIR__ . '/includes/bootstrap.php';
     </div>
 
 
-    <a href="dashboard.php" class="terms-back">
-        Back to Home
-    </a>
+    
+<?php
+$appBasePath = rtrim(dirname($_SERVER['SCRIPT_NAME']), '/\\');
+$homeUrl = $appBasePath . '/index.php';
+?>
+
+<a href="<?php echo htmlspecialchars($homeUrl, ENT_QUOTES, 'UTF-8'); ?>"
+   class="terms-back">
+    Back to Home
+</a>
+
 
 </main>
 
