@@ -1206,12 +1206,15 @@ $aiAnswers = $aiQueueStmt->fetchAll(PDO::FETCH_ASSOC);
                                         </button>
 
                                         <?php foreach ([
-                                            'approve_ai_answer' => ['title' => 'Publish Answer', 'icon' => 'bi-check-lg', 'class' => 'resolve-btn', 'confirm' => 'Publish this answer?'],
-                                            'reject_ai_answer' => ['title' => 'Hide Answer', 'icon' => 'bi-x-lg', 'class' => 'dismiss-btn', 'confirm' => 'Hide this answer from users?'],
+                                            'approve_ai_answer' => ['title' => 'Publish Answer', 'icon' => 'bi-check-lg', 'class' => 'resolve-btn', 'confirm_title' => 'Publish answer?', 'confirm' => 'Publish this answer?', 'confirm_button' => 'Publish Answer', 'confirm_variant' => 'btn-success'],
+                                            'reject_ai_answer' => ['title' => 'Hide Answer', 'icon' => 'bi-x-lg', 'class' => 'dismiss-btn', 'confirm_title' => 'Hide answer?', 'confirm' => 'Hide this answer from users?', 'confirm_button' => 'Hide Answer', 'confirm_variant' => 'btn-danger'],
                                         ] as $answerAction => $actionDetails): ?>
                                             <form
                                                 method="POST"
-                                                onsubmit="return confirm(<?= e(json_encode($actionDetails['confirm'])) ?>);"
+                                                data-confirm-title="<?= e($actionDetails['confirm_title']) ?>"
+                                                data-confirm-message="<?= e($actionDetails['confirm']) ?>"
+                                                data-confirm-button="<?= e($actionDetails['confirm_button']) ?>"
+                                                data-confirm-variant="<?= e($actionDetails['confirm_variant']) ?>"
                                             >
                                                 <input type="hidden" name="csrf_token" value="<?= e($_SESSION['csrf_token']) ?>">
                                                 <input type="hidden" name="action" value="<?= e($answerAction) ?>">
@@ -1558,7 +1561,10 @@ $aiAnswers = $aiQueueStmt->fetchAll(PDO::FETCH_ASSOC);
 
                                     <form
                                         method="POST"
-                                        onsubmit="return confirm('Delete this reported answer permanently?');"
+                                        data-confirm-title="Delete reported answer?"
+                                        data-confirm-message="Delete this reported answer permanently? This cannot be undone."
+                                        data-confirm-button="Delete Answer"
+                                        data-confirm-variant="btn-danger"
                                     >
                                         <input type="hidden" name="csrf_token" value="<?= e($_SESSION['csrf_token']) ?>">
                                         <input type="hidden" name="action" value="delete_reported_answer">
@@ -1655,6 +1661,22 @@ $aiAnswers = $aiQueueStmt->fetchAll(PDO::FETCH_ASSOC);
 
     </main>
 
+</div>
+
+<div class="modal fade" id="actionConfirmationModal" tabindex="-1" aria-labelledby="actionConfirmationTitle" aria-describedby="actionConfirmationMessage" aria-hidden="true">
+    <div class="modal-dialog modal-dialog-centered">
+        <div class="modal-content">
+            <div class="modal-header">
+                <h5 class="modal-title" id="actionConfirmationTitle">Confirm action</h5>
+                <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+            </div>
+            <div class="modal-body" id="actionConfirmationMessage"></div>
+            <div class="modal-footer">
+                <button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal">Cancel</button>
+                <button type="button" class="btn btn-danger" id="actionConfirmationSubmit">Continue</button>
+            </div>
+        </div>
+    </div>
 </div>
 
 <!-- REPORT DETAILS MODAL -->
@@ -2065,6 +2087,7 @@ $aiAnswers = $aiQueueStmt->fetchAll(PDO::FETCH_ASSOC);
 <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.8/dist/js/bootstrap.bundle.min.js"></script>
 
 <script src="../assets/js/admin.js"></script>
+<script src="../assets/js/admin-confirmation.js"></script>
 
 <script>
 document.addEventListener('DOMContentLoaded', function () {
