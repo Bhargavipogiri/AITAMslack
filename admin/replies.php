@@ -52,7 +52,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             'Your session expired. Refresh and try again.';
     } elseif (
         $replyId === false
-        || !in_array($action, ['reject', 'delete'], true)
+        || !in_array($action, ['approve', 'reject', 'delete', 'restore'], true)
     ) {
         $_SESSION['flash_message'] = 'Invalid reply review details.';
     } else {
@@ -72,7 +72,27 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 throw new RuntimeException('Reply not found.');
             }
 
-            if ($action === 'reject') {
+            if ($action === 'restore' && $reply['deleted_at'] === null) {
+                throw new RuntimeException('Reply is not deleted.');
+            }
+            if ($action !== 'restore' && $reply['deleted_at'] !== null) {
+                throw new RuntimeException('Deleted replies can only be restored.');
+            }
+            if ($action === 'approve' && $reply['publication_status'] !== 'REJECTED') {
+                throw new RuntimeException('Only rejected replies can be approved.');
+            }
+
+            if ($action === 'approve') {
+                $update = $pdo->prepare(
+                    'UPDATE answer_replies
+                     SET publication_status = \'APPROVED\',
+                         deleted_at = NULL
+                     WHERE id = :id
+                       AND publication_status = \'REJECTED\'
+                       AND deleted_at IS NULL'
+                );
+                $publicationStatus = 'APPROVED';
+            } elseif ($action === 'reject') {
                 $update = $pdo->prepare(
                     'UPDATE answer_replies
                      SET publication_status = \'REJECTED\',
@@ -80,7 +100,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                      WHERE id = :id'
                 );
                 $publicationStatus = 'REJECTED';
-            } else {
+            } elseif ($action === 'delete') {
                 $update = $pdo->prepare(
                     'UPDATE answer_replies
                      SET publication_status = \'REJECTED\',
@@ -88,48 +108,64 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                      WHERE id = :id'
                 );
                 $publicationStatus = 'REJECTED';
+            } else {
+                $update = $pdo->prepare(
+                    'UPDATE answer_replies
+                     SET publication_status = \'REJECTED\',
+                         deleted_at = NULL
+                     WHERE id = :id
+                       AND deleted_at IS NOT NULL'
+                );
+                $publicationStatus = 'REJECTED';
             }
 
             $update->execute([':id' => (int)$replyId]);
 
-            if ($update->rowCount() > 0) {
-                $activityAction = [
-                    'approve' => ['approved', 'Administrator approved a reply', 'APPROVED'],
-                    'reject' => ['hidden', 'Administrator hid a reply', 'REJECTED'],
-                    'delete' => ['deleted', 'Administrator removed a reply', 'REJECTED']
-                ][$action];
-                $activity = $pdo->prepare(
-                    'INSERT INTO admin_activity_logs
-                        (admin_id, module, action_type, target_id, description, old_values, new_values, ip_address)
-                     VALUES
-                        (:admin_id, :module, :action_type, :target_id, :description, :old_values, :new_values, :ip_address)'
-                );
-                $activity->execute([
-                    ':admin_id' => (int)$_SESSION['admin_id'],
-                    ':module' => 'replies',
-                    ':action_type' => $activityAction[0],
-                    ':target_id' => (int)$replyId,
-                    ':description' => $activityAction[1],
-                    ':old_values' => json_encode(
-                        [
-                            'publication_status' => $reply['publication_status'],
-                            'is_deleted' => $reply['deleted_at'] !== null
-                        ],
-                        JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE
-                    ),
-                    ':new_values' => json_encode(
-                        [
-                            'publication_status' => $publicationStatus,
-                            'is_deleted' => $action === 'delete'
-                        ],
-                        JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE
-                    ),
-                    ':ip_address' => $_SERVER['REMOTE_ADDR'] ?? null
-                ]);
+            if ($update->rowCount() !== 1) {
+                throw new RuntimeException('Reply status was not changed.');
             }
 
+            $activityAction = [
+                'approve' => ['approved', 'Administrator approved a reply', 'APPROVED'],
+                'reject' => ['hidden', 'Administrator hid a reply', 'REJECTED'],
+                'delete' => ['deleted', 'Administrator removed a reply', 'REJECTED'],
+                'restore' => ['restored', 'Administrator restored a reply', 'REJECTED']
+            ][$action];
+            $activity = $pdo->prepare(
+                'INSERT INTO admin_activity_logs
+                    (admin_id, module, action_type, target_id, description, old_values, new_values, ip_address)
+                 VALUES
+                    (:admin_id, :module, :action_type, :target_id, :description, :old_values, :new_values, :ip_address)'
+            );
+            $activity->execute([
+                ':admin_id' => (int)$_SESSION['admin_id'],
+                ':module' => 'replies',
+                ':action_type' => $activityAction[0],
+                ':target_id' => (int)$replyId,
+                ':description' => $activityAction[1],
+                ':old_values' => json_encode(
+                    [
+                        'publication_status' => $reply['publication_status'],
+                        'is_deleted' => $reply['deleted_at'] !== null
+                    ],
+                    JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE
+                ),
+                ':new_values' => json_encode(
+                    [
+                        'publication_status' => $publicationStatus,
+                        'is_deleted' => $action === 'delete'
+                    ],
+                    JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE
+                ),
+                ':ip_address' => $_SERVER['REMOTE_ADDR'] ?? null
+            ]);
+
             $pdo->commit();
-            $_SESSION['flash_message'] = 'Reply management saved.';
+            $_SESSION['flash_message'] = match ($action) {
+                'approve' => 'Reply approved and published.',
+                'restore' => 'Reply restored successfully. It remains hidden until approved.',
+                default => 'Reply management saved.'
+            };
         } catch (Throwable $ex) {
             if ($pdo->inTransaction()) {
                 $pdo->rollBack();
@@ -310,13 +346,47 @@ $replies = $statement->fetchAll(PDO::FETCH_ASSOC);
                                     <input type="hidden" name="csrf_token" value="<?= e($csrfToken) ?>">
                                     <input type="hidden" name="reply_id" value="<?= e($reply['id']) ?>">
 
-                                    <?php if ($reply['deleted_at'] === null): ?>
-                                        <?php if ($reply['publication_status'] !== 'REJECTED'): ?>
+                                    <?php if ($reply['deleted_at'] !== null): ?>
+                                        <button
+                                            type="submit"
+                                            name="action"
+                                            value="restore"
+                                            class="btn btn-sm btn-success"
+                                            title="Restore reply"
+                                            data-confirm-title="Restore reply?"
+                                            data-confirm-message="Restore this reply? It will remain hidden until approved."
+                                            data-confirm-button="Restore Reply"
+                                            data-confirm-variant="btn-success"
+                                        >
+                                            <i class="bi bi-arrow-counterclockwise" aria-hidden="true"></i>
+                                            Restore
+                                        </button>
+                                    <?php else: ?>
+                                        <?php if ($reply['publication_status'] === 'REJECTED'): ?>
+                                            <button
+                                                type="submit"
+                                                name="action"
+                                                value="approve"
+                                                class="btn btn-sm btn-success"
+                                                title="Approve reply"
+                                                data-confirm-title="Approve reply?"
+                                                data-confirm-message="Approve this reply and make it visible to users?"
+                                                data-confirm-button="Approve Reply"
+                                                data-confirm-variant="btn-success"
+                                            >
+                                                <i class="bi bi-check-lg" aria-hidden="true"></i>
+                                                Approve
+                                            </button>
+                                        <?php else: ?>
                                             <button
                                                 type="submit"
                                                 name="action"
                                                 value="reject"
                                                 class="btn btn-sm btn-warning"
+                                                data-confirm-title="Confirm reply rejection"
+                                                data-confirm-message="Reject this reply? It will be hidden from users."
+                                                data-confirm-button="Reject Reply"
+                                                data-confirm-variant="btn-warning"
                                             >
                                                 Reject
                                             </button>
@@ -327,7 +397,10 @@ $replies = $statement->fetchAll(PDO::FETCH_ASSOC);
                                             name="action"
                                             value="delete"
                                             class="btn btn-sm btn-danger"
-                                            onclick="return confirm('Delete this reply?')"
+                                            data-confirm-title="Confirm reply deletion"
+                                            data-confirm-message="Delete this reply permanently?"
+                                            data-confirm-button="Delete Reply"
+                                            data-confirm-variant="btn-danger"
                                         >
                                             Delete
                                         </button>
@@ -386,6 +459,22 @@ $replies = $statement->fetchAll(PDO::FETCH_ASSOC);
         </div>
     </main>
 </div>
+<div class="modal fade" id="actionConfirmationModal" tabindex="-1" aria-labelledby="actionConfirmationTitle" aria-describedby="actionConfirmationMessage" aria-hidden="true">
+    <div class="modal-dialog modal-dialog-centered">
+        <div class="modal-content">
+            <div class="modal-header">
+                <h5 class="modal-title" id="actionConfirmationTitle">Confirm action</h5>
+                <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+            </div>
+            <div class="modal-body" id="actionConfirmationMessage"></div>
+            <div class="modal-footer">
+                <button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal">Cancel</button>
+                <button type="button" class="btn btn-danger" id="actionConfirmationSubmit">Continue</button>
+            </div>
+        </div>
+    </div>
+</div>
 <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.8/dist/js/bootstrap.bundle.min.js"></script>
+<script src="../assets/js/admin-confirmation.js"></script>
 </body>
 </html>

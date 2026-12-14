@@ -1135,7 +1135,13 @@ $userReports = $userReportsStmt->fetchAll(PDO::FETCH_ASSOC);
                                         <i class="bi bi-eye"></i>
                                     </button>
                                     <?php if (!empty($report['question_id'])): ?>
-                                        <form method="POST" onsubmit="return confirm('Delete this reported question permanently?');">
+                                        <form
+                                            method="POST"
+                                            data-confirm-title="Delete reported question?"
+                                            data-confirm-message="Delete this reported question permanently? This cannot be undone."
+                                            data-confirm-button="Delete Question"
+                                            data-confirm-variant="btn-danger"
+                                        >
                                             <input type="hidden" name="csrf_token" value="<?= e($_SESSION['csrf_token']) ?>">
                                             <input type="hidden" name="action" value="delete_reported_question">
                                             <input type="hidden" name="report_id" value="<?= e($report['id']) ?>">
@@ -1529,7 +1535,10 @@ $userReports = $userReportsStmt->fetchAll(PDO::FETCH_ASSOC);
 
                                         <form
                                             method="POST"
-                                            onsubmit="return confirm('Approve this question and make it visible to users?');"
+                                            data-confirm-title="Approve question?"
+                                            data-confirm-message="Approve this question and make it visible to users?"
+                                            data-confirm-button="Approve Question"
+                                            data-confirm-variant="btn-success"
                                         >
 
                                             <input
@@ -1567,7 +1576,10 @@ $userReports = $userReportsStmt->fetchAll(PDO::FETCH_ASSOC);
 
                                         <form
                                             method="POST"
-                                            onsubmit="return confirm('Reject this question? It will remain hidden from users.');"
+                                            data-confirm-title="Reject question?"
+                                            data-confirm-message="Reject this question? It will remain hidden from users."
+                                            data-confirm-button="Reject Question"
+                                            data-confirm-variant="btn-danger"
                                         >
 
                                             <input
@@ -1974,12 +1986,29 @@ $userReports = $userReportsStmt->fetchAll(PDO::FETCH_ASSOC);
 
 </div>
 
+<div class="modal fade" id="actionConfirmationModal" tabindex="-1" aria-labelledby="actionConfirmationTitle" aria-describedby="actionConfirmationMessage" aria-hidden="true">
+    <div class="modal-dialog modal-dialog-centered">
+        <div class="modal-content">
+            <div class="modal-header">
+                <h5 class="modal-title" id="actionConfirmationTitle">Confirm action</h5>
+                <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+            </div>
+            <div class="modal-body" id="actionConfirmationMessage"></div>
+            <div class="modal-footer">
+                <button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal">Cancel</button>
+                <button type="button" class="btn btn-danger" id="actionConfirmationSubmit">Continue</button>
+            </div>
+        </div>
+    </div>
+</div>
+
 
 <!-- JAVASCRIPT -->
 
 <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.8/dist/js/bootstrap.bundle.min.js"></script>
 
 <script src="../assets/js/admin.js"></script>
+<script src="../assets/js/admin-confirmation.js"></script>
 
 <script>
 document.addEventListener('DOMContentLoaded', function () {
