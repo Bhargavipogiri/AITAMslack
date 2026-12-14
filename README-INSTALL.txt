@@ -18,25 +18,11 @@ CONFIGURATION
    pending-review queue.
 
 DATABASE
-Apply `database/migrations/2026_11_add_groq_moderation.sql` once to the existing
-`aitamslack` database. It adds `publication_status` to the existing questions and
-answers tables and creates the append-only `moderation_events` audit table. Existing
-questions and answers are marked APPROVED. New submissions are approved only after a
-valid AI acceptance; rejected and unavailable submissions are not saved. Do not rerun
-the migration after it has already been applied.
-Apply `database/migrations/2026_11_add_college_content_validation.sql` once as well.
-It creates the append-only validation-result table and the staff-managed verified
-college facts table. Existing installations must also apply
-`database/migrations/2026_11_add_relevant_answer_validation_status.sql` to allow the
-answer-relevance result code in the validation table. Apply
-`database/migrations/2026_11_add_user_profile_image.sql` once to add the profile
-image path used by student profile and avatar features. Apply
-`database/migrations/2026_12_create_answer_replies.sql` to create the reply table and
-`database/migrations/2026_12_create_college_source_index.sql` to create the official
-source index. Apply
-`database/migrations/2026_12_add_reply_submission_idempotency.sql` after creating the
-reply table. It adds a nullable unique token column without changing existing replies.
-Apply each migration once; preserve existing database records.
+The application uses a local SQLite database at `database\aitamslack.sqlite`.
+Run `C:\xampp\php\php.exe tools\create_sqlite_database.php` to recreate it from the
+existing local XAMPP MySQL `aitamslack` database. The script copies tables and rows,
+creates the official source-index tables, and replaces the local SQLite file.
+The SQLite file is local-only and is ignored by Git.
 
 KNOWLEDGE RETRIEVAL
 - The four existing files under `knowledge\` remain the initial reference and URL list.

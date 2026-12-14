@@ -303,13 +303,13 @@ $upsert = $pdo->prepare(
      VALUES
         (:source_key, :category, :source_url, :page_title, :source_type, :status,
          :retrieved_at, :last_modified, :error_code)
-     ON DUPLICATE KEY UPDATE
-        page_title = VALUES(page_title),
-        source_type = VALUES(source_type),
-        status = VALUES(status),
-        retrieved_at = VALUES(retrieved_at),
-        last_modified = VALUES(last_modified),
-        error_code = VALUES(error_code)'
+     ON CONFLICT(source_key) DO UPDATE
+     SET page_title = excluded.page_title,
+         source_type = excluded.source_type,
+         status = excluded.status,
+         retrieved_at = excluded.retrieved_at,
+         last_modified = excluded.last_modified,
+         error_code = excluded.error_code'
 );
 $findId = $pdo->prepare(
     'SELECT id FROM college_source_documents WHERE source_key = :source_key'

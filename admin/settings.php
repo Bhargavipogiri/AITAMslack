@@ -75,8 +75,8 @@ if ($_SERVER["REQUEST_METHOD"] === "POST") {
                 $sql = "
                     INSERT INTO platform_settings (setting_key, setting_value)
                     VALUES (:setting_key, :setting_value)
-                    ON DUPLICATE KEY UPDATE
-                    setting_value = VALUES(setting_value)
+                    ON CONFLICT(setting_key) DO UPDATE
+                    SET setting_value = excluded.setting_value
                 ";
 
                 $stmt = $pdo->prepare($sql);
@@ -163,8 +163,8 @@ if ($_SERVER["REQUEST_METHOD"] === "POST") {
                     INSERT INTO notification_preferences
                     (notification_key, is_enabled)
                     VALUES (:notification_key, :is_enabled)
-                    ON DUPLICATE KEY UPDATE
-                    is_enabled = VALUES(is_enabled)
+                    ON CONFLICT(notification_key) DO UPDATE
+                    SET is_enabled = excluded.is_enabled
                 ";
 
                 $stmt = $pdo->prepare($sql);

@@ -191,33 +191,69 @@ function retrieveCollegeKnowledgeEvidence(
         return ['ok' => true, 'api_status' => 'ok', 'evidence' => []];
     }
 
+    $categoryValue = $categoryCode === 'CAMPUS_LIFE'
+        ? 'Campus Life'
+        : ucfirst(strtolower($categoryCode));
+
     try {
-        $statement = $pdo->prepare(
-            'SELECT
-                d.source_url,
-                d.page_title,
-                d.source_type,
-                d.retrieved_at,
-                d.last_modified,
-                c.chunk_text,
-                MATCH(c.chunk_text) AGAINST (:search_score IN BOOLEAN MODE)
-                    AS fulltext_score
-             FROM college_source_documents d
-             INNER JOIN college_source_chunks c
-                ON c.document_id = d.id
-             WHERE d.category = :category
-               AND d.status = \'AVAILABLE\'
-               AND MATCH(c.chunk_text) AGAINST (:search_match IN BOOLEAN MODE)
-             ORDER BY fulltext_score DESC, d.retrieved_at DESC
-             LIMIT 200'
-        );
-        $statement->execute([
-            ':search_score' => implode(' ', $terms),
-            ':search_match' => implode(' ', $terms),
-            ':category' => $categoryCode === 'CAMPUS_LIFE'
-                ? 'Campus Life'
-                : ucfirst(strtolower($categoryCode)),
-        ]);
+        if ($pdo->getAttribute(PDO::ATTR_DRIVER_NAME) === 'sqlite') {
+            $conditions = [];
+            $scores = [];
+            $parameters = [':category' => $categoryValue];
+
+            foreach ($terms as $index => $term) {
+                $placeholder = ':search_' . $index;
+                $conditions[] = "instr(lower(c.chunk_text), lower({$placeholder})) > 0";
+                $scores[] = "CASE WHEN instr(lower(c.chunk_text), lower({$placeholder})) > 0
+                    THEN 1 ELSE 0 END";
+                $parameters[$placeholder] = $term;
+            }
+
+            $statement = $pdo->prepare(
+                'SELECT
+                    d.source_url,
+                    d.page_title,
+                    d.source_type,
+                    d.retrieved_at,
+                    d.last_modified,
+                    c.chunk_text,
+                    (' . implode(' + ', $scores) . ') AS fulltext_score
+                 FROM college_source_documents d
+                 INNER JOIN college_source_chunks c
+                    ON c.document_id = d.id
+                 WHERE d.category = :category
+                   AND d.status = \'AVAILABLE\'
+                   AND (' . implode(' OR ', $conditions) . ')
+                 ORDER BY fulltext_score DESC, d.retrieved_at DESC
+                 LIMIT 200'
+            );
+            $statement->execute($parameters);
+        } else {
+            $statement = $pdo->prepare(
+                'SELECT
+                    d.source_url,
+                    d.page_title,
+                    d.source_type,
+                    d.retrieved_at,
+                    d.last_modified,
+                    c.chunk_text,
+                    MATCH(c.chunk_text) AGAINST (:search_score IN BOOLEAN MODE)
+                        AS fulltext_score
+                 FROM college_source_documents d
+                 INNER JOIN college_source_chunks c
+                    ON c.document_id = d.id
+                 WHERE d.category = :category
+                   AND d.status = \'AVAILABLE\'
+                   AND MATCH(c.chunk_text) AGAINST (:search_match IN BOOLEAN MODE)
+                 ORDER BY fulltext_score DESC, d.retrieved_at DESC
+                 LIMIT 200'
+            );
+            $statement->execute([
+                ':search_score' => implode(' ', $terms),
+                ':search_match' => implode(' ', $terms),
+                ':category' => $categoryValue,
+            ]);
+        }
         $rows = $statement->fetchAll(PDO::FETCH_ASSOC);
     } catch (PDOException $exception) {
         error_log('AITAM source retrieval failed: ' . $exception->getMessage());
