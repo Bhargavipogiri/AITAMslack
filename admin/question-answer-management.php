@@ -5,6 +5,7 @@ require_admin();
 require_once __DIR__ . '/includes/db.php';
 require_once __DIR__ . '/includes/user-restrictions.php';
 require_once dirname(__DIR__) . '/includes/ai_helpers.php';
+require_once dirname(__DIR__) . '/includes/user-points.php';
 
 error_reporting(E_ALL);
 ini_set('log_errors', '1');
@@ -346,7 +347,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             try {
                 $pdo->beginTransaction();
                 $stmt = $pdo->prepare(
-                    'SELECT id, question_id, publication_status
+                    'SELECT id, question_id, user_id, publication_status
                      FROM answers
                      WHERE id = :id
                      FOR UPDATE'
@@ -425,6 +426,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                         $adminId !== false ? (int)$adminId : null,
                         $transition['next']
                     );
+                    synchronizeUserPoints($pdo, (int)$answer['user_id']);
                     $pdo->commit();
 
                     $_SESSION['flash_message_type'] = 'success';

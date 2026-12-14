@@ -3,6 +3,7 @@
 require_once __DIR__ . '/includes/bootstrap.php';
 require_once __DIR__ . '/includes/ai_helpers.php';
 require_once __DIR__ . '/includes/ai_validation.php';
+require_once __DIR__ . '/includes/user-points.php';
 require_once __DIR__ . '/lesder-db.php';
 
 $databaseError = '';
@@ -412,6 +413,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 'id' => $questionId
             ]);
         }
+
+        synchronizeUserPoints($conn, (int)$currentUserId);
 
         $conn->commit();
         $_SESSION['flash']['answer_validation'] = [

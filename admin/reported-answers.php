@@ -6,6 +6,7 @@ require_admin();
 
 require_once __DIR__ . '/includes/db.php';
 require_once dirname(__DIR__) . '/includes/ai_helpers.php';
+require_once dirname(__DIR__) . '/includes/user-points.php';
 require_once __DIR__ . '/includes/user-restrictions.php';
 
 /* -------------------------------------------------
@@ -92,7 +93,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
             $pdo->beginTransaction();
             $answerStmt = $pdo->prepare(
-                'SELECT question_id, publication_status
+                'SELECT question_id, user_id, publication_status
                  FROM answers
                  WHERE id = :id
                  FOR UPDATE'
@@ -145,6 +146,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 ':status' => $answerStatus,
                 ':id' => $answerId,
             ]);
+
+            synchronizeUserPoints($pdo, (int)$answer['user_id']);
 
             if ($answerStatus === 'APPROVED') {
                 $questionUpdateStmt = $pdo->prepare(
@@ -292,8 +295,16 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             if (!$report) {
                 throw new RuntimeException('Report not found.');
             }
+            $answerOwnerStmt = $pdo->prepare(
+                'SELECT user_id FROM answers WHERE id = :id FOR UPDATE'
+            );
+            $answerOwnerStmt->execute([':id' => (int)$report['answer_id']]);
+            $answerOwnerId = $answerOwnerStmt->fetchColumn();
             $deleteStmt = $pdo->prepare('DELETE FROM answers WHERE id = :id');
             $deleteStmt->execute([':id' => (int)$report['answer_id']]);
+            if ($answerOwnerId !== false) {
+                synchronizeUserPoints($pdo, (int)$answerOwnerId);
+            }
             $updateStmt = $pdo->prepare(
                 "UPDATE reported_answers
                  SET report_status = 'resolved', admin_note = :note, reviewed_at = NOW()

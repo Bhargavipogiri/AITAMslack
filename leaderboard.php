@@ -16,7 +16,7 @@ $databaseError = '';
 try {
     /*
      * All-time leaderboard.
-     * One point is awarded for each APPROVED answer on an APPROVED question.
+     * Ten points are awarded for each APPROVED answer on an APPROVED question.
      * Students with zero approved answers remain on the leaderboard.
      */
     $sql = "
@@ -29,7 +29,7 @@ try {
             u.profile_image,
             COALESCE(q.questions_asked, 0) AS questions_asked,
             COALESCE(a.answers_given, 0) AS answers_given,
-            COALESCE(a.answers_given, 0) AS total_points
+            (COALESCE(a.answers_given, 0) * 10) AS total_points
         FROM users u
         LEFT JOIN (
             SELECT
@@ -84,8 +84,6 @@ sort($departments, SORT_NATURAL | SORT_FLAG_CASE);
 $topThree = array_slice($students, 0, 3);
 
 $totalStudents = count($students);
-$totalQuestions = array_sum(array_column($students, 'questions_asked'));
-$totalAnswers = array_sum(array_column($students, 'answers_given'));
 
 /* Numeric ranking instead of medal emojis */
 function getRank(int $rank): string
@@ -169,35 +167,6 @@ function getRank(int $rank): string
             border-radius: 10px;
             color: var(--lb-text);
             font-size: 14px;
-        }
-
-        .stats-container {
-            display: grid;
-            grid-template-columns: repeat(3, 1fr);
-            gap: 18px;
-            margin-bottom: 30px;
-        }
-
-        .stat-card {
-            background: var(--lb-card);
-            padding: 22px;
-            border-radius: 12px;
-            border: 1px solid var(--lb-border);
-            text-align: center;
-            box-shadow: 0 4px 15px rgba(0, 0, 0, 0.04);
-        }
-
-        .stat-card h3 {
-            margin: 0 0 10px;
-            font-size: 15px;
-            color: var(--lb-muted);
-        }
-
-        .stat-card p {
-            margin: 0;
-            font-size: 27px;
-            font-weight: 800;
-            color: var(--color-blue-600, #2563eb);
         }
 
         /* =====================================
@@ -584,7 +553,6 @@ function getRank(int $rank): string
         }
 
         @media (max-width: 700px) {
-            .stats-container,
             .podium-container,
             .leaderboard-toolbar {
                 grid-template-columns: 1fr;
@@ -625,31 +593,7 @@ function getRank(int $rank): string
             <?= e($databaseError) ?>
         </div>
     <?php endif; ?>
-
-    <!-- Statistics -->
-
-    <section class="stats-container">
-
-        <div class="stat-card">
-            <h3>Total Members</h3>
-            <p><?= e((string)$totalStudents) ?></p>
-        </div>
-
-        <div class="stat-card">
-            <h3>Total Questions</h3>
-            <p><?= e((string)$totalQuestions) ?></p>
-        </div>
-
-        <div class="stat-card">
-            <h3>Total Answers</h3>
-            <p><?= e((string)$totalAnswers) ?></p>
-        </div>
-
-    </section>
-
-
     <!-- Top Three Students - Updated UI -->
-
     <?php if (!empty($topThree)): ?>
 
         <section class="podium-container">

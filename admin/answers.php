@@ -6,6 +6,7 @@ require_admin();
 
 require_once dirname(__DIR__) . '/config/db.php';
 require_once dirname(__DIR__) . '/includes/ai_helpers.php';
+require_once dirname(__DIR__) . '/includes/user-points.php';
 
 /* -------------------------------------------------
    HELPER FUNCTION
@@ -154,7 +155,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             /* FETCH ANSWER */
 
             $lookup = $pdo->prepare(
-                'SELECT question_id, publication_status
+                'SELECT question_id, user_id, publication_status
                  FROM answers
                  WHERE id = :id
                  FOR UPDATE'
@@ -254,6 +255,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     $adminId !== false ? (int)$adminId : null,
                     $publicationStatus
                 );
+
+                synchronizeUserPoints($pdo, (int)$answerDetails['user_id']);
 
                 $pdo->commit();
 
