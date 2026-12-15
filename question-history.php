@@ -1228,14 +1228,6 @@ body[data-theme="dark"] .page-btn.active {
                                 <?= e($displayStatus) ?>
                             </span>
 
-                            <?php if ($isPublished): ?>
-
-                                <span class="publication-status">
-                                    Published
-                                </span>
-
-                            <?php endif; ?>
-
                         </div>
                     </div>
 
