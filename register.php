@@ -9,6 +9,13 @@ if (empty($_SESSION['csrf_token'])) {
     $_SESSION['csrf_token'] = bin2hex(random_bytes(32));
 }
 $error_msg = $_SESSION['register_error'] ?? '';
+$reg_step = $_SESSION['reg_step'] ?? 'details';
+$reg_pending = is_array($_SESSION['reg_pending'] ?? null) ? $_SESSION['reg_pending'] : [];
+$reg_locked = !empty($_SESSION['reg_otp_locked']);
+$reg_send_count = (int)($_SESSION['reg_send_count'] ?? 0);
+$reg_attempts_left = max(0, 5 - (int)($_SESSION['reg_otp_attempts'] ?? 0));
+$reg_otp_expires = (int)($_SESSION['reg_otp_expires'] ?? 0);
+$reg_remaining_sec = $reg_step === 'verify_otp' ? max(0, $reg_otp_expires - time()) : 0;
 unset($_SESSION['register_error']);
 ?>
 <!DOCTYPE html>
@@ -87,8 +94,8 @@ unset($_SESSION['register_error']);
               </svg>
             </div>
             <div>
-              <h2>Create your account</h2>
-              <p>Join your campus network to ask doubts or help others.</p>
+              <h2><?php echo $reg_step === 'verify_otp' ? 'Verify your email' : 'Create your account'; ?></h2>
+              <p><?php echo $reg_step === 'verify_otp' ? 'Enter the 6-digit code sent to your email.' : 'Join your campus network to ask doubts or help others.'; ?></p>
             </div>
           </div>
 
@@ -97,8 +104,93 @@ unset($_SESSION['register_error']);
             <span><?php echo htmlspecialchars($error_msg); ?></span>
           </div>
 
+          <?php if ($reg_step === 'verify_otp'): ?>
+            <?php if ($reg_locked): ?>
+              <p class="auth-switch-text">Registration cannot proceed. Please contact support if you need help.</p>
+            <?php else: ?>
+              <div style="display:flex; align-items:center; justify-content:space-between; gap:10px; margin-bottom:0.75rem; flex-wrap:wrap;">
+                <span class="masked-email-badge"><?php echo htmlspecialchars((string)($reg_pending['email'] ?? ''), ENT_QUOTES, 'UTF-8'); ?></span>
+                <span
+                  id="regOtpTimer"
+                  data-remaining="<?php echo $reg_remaining_sec; ?>"
+                  style="font-size:0.82rem; font-weight:600; padding:4px 10px; border-radius:999px; background:var(--bg-surface-muted); color:var(--color-primary);"
+                ><?php echo $reg_remaining_sec > 0 ? sprintf('Expires in 00:%02d', $reg_remaining_sec) : 'OTP expired'; ?></span>
+              </div>
+
+              <p style="font-size:0.86rem; color:var(--text-secondary); margin:0 0 0.25rem;">
+                <?php echo $reg_attempts_left; ?> of 5 attempts remaining.
+                <?php echo max(0, 3 - $reg_send_count); ?> OTP email<?php echo $reg_send_count === 2 ? '' : 's'; ?> remaining.
+              </p>
+
+              <form id="regOtpForm" action="auth/register_process.php" method="POST">
+                <input type="hidden" name="csrf_token" value="<?php echo htmlspecialchars($_SESSION['csrf_token'], ENT_QUOTES, 'UTF-8'); ?>" />
+                <input type="hidden" name="action" value="verify_reg_otp" />
+
+                <div class="otp-grid" id="regOtpGrid">
+                  <?php for ($digit = 0; $digit < 6; $digit++): ?>
+                    <input
+                      type="text"
+                      name="otp[]"
+                      class="otp-box"
+                      maxlength="1"
+                      inputmode="numeric"
+                      pattern="[0-9]"
+                      <?php echo $digit === 0 ? 'autocomplete="one-time-code"' : ''; ?>
+                      <?php echo $reg_remaining_sec === 0 ? 'disabled' : ''; ?>
+                      required
+                    />
+                  <?php endfor; ?>
+                </div>
+
+                <div class="otp-meta-row">
+                  <span>Check your inbox for the verification code.</span>
+                </div>
+
+                <button
+                  type="submit"
+                  id="regVerifyBtn"
+                  class="btn-submit-primary"
+                  <?php echo $reg_remaining_sec === 0 ? 'disabled style="opacity:0.55; cursor:not-allowed;"' : ''; ?>
+                >Verify email &amp; create account &rarr;</button>
+              </form>
+
+              <form id="regResendForm" action="auth/register_process.php" method="POST">
+                <input type="hidden" name="csrf_token" value="<?php echo htmlspecialchars($_SESSION['csrf_token'], ENT_QUOTES, 'UTF-8'); ?>" />
+                <input type="hidden" name="action" value="send_reg_otp" />
+                <input type="hidden" name="resend" value="1" />
+                <input type="hidden" name="full_name" value="<?php echo htmlspecialchars((string)($reg_pending['full_name'] ?? ''), ENT_QUOTES, 'UTF-8'); ?>" />
+                <input type="hidden" name="email" value="<?php echo htmlspecialchars((string)($reg_pending['email'] ?? ''), ENT_QUOTES, 'UTF-8'); ?>" />
+                <input type="hidden" name="department" value="<?php echo htmlspecialchars((string)($reg_pending['department'] ?? ''), ENT_QUOTES, 'UTF-8'); ?>" />
+                <input type="hidden" name="role" value="<?php echo htmlspecialchars((string)($reg_pending['role'] ?? ''), ENT_QUOTES, 'UTF-8'); ?>" />
+
+                <p style="font-size:0.86rem; color:var(--text-secondary); margin:0.5rem 0 0.75rem;">
+                  To resend a code, re-enter the password used for this registration.
+                </p>
+                <div class="form-grid-2">
+                  <div class="form-group">
+                    <label for="resend_password" class="form-label">Password</label>
+                    <input type="password" id="resend_password" name="password" class="form-control" minlength="8" required />
+                  </div>
+                  <div class="form-group">
+                    <label for="resend_confirm_password" class="form-label">Confirm Password</label>
+                    <input type="password" id="resend_confirm_password" name="confirm_password" class="form-control" minlength="8" required />
+                  </div>
+                </div>
+                <div class="otp-meta-row">
+                  <span><?php echo max(0, 3 - $reg_send_count); ?> OTP emails remaining.</span>
+                  <button
+                    type="submit"
+                    id="regResendBtn"
+                    class="btn-link-inline"
+                    <?php echo $reg_remaining_sec > 0 || $reg_send_count >= 3 ? 'disabled style="opacity:0.5; cursor:not-allowed;"' : ''; ?>
+                  >Resend OTP</button>
+                </div>
+              </form>
+            <?php endif; ?>
+          <?php else: ?>
           <form id="registerForm" action="auth/register_process.php" method="POST" novalidate>
             <input type="hidden" name="csrf_token" value="<?php echo htmlspecialchars($_SESSION['csrf_token']); ?>" />
+            <input type="hidden" name="action" value="send_reg_otp" />
 
             <!-- Row 1: Full Name & Email -->
             <div class="form-grid-2">
@@ -227,6 +319,7 @@ unset($_SESSION['register_error']);
               Already have an account? <a href="login.php">Sign in here</a>
             </p>
           </form>
+          <?php endif; ?>
         </div>
       </div>
 
@@ -256,7 +349,7 @@ unset($_SESSION['register_error']);
   const strengthBar = document.getElementById('strengthBar');
   const strengthTextSpan = document.querySelector('#strengthText span');
 
-  passwordInput.addEventListener('input', () => {
+  if (passwordInput && strengthBar && strengthTextSpan) passwordInput.addEventListener('input', () => {
     const val = passwordInput.value;
     let score = 0;
     if (val.length >= 8) score++;
@@ -279,7 +372,8 @@ unset($_SESSION['register_error']);
   });
 
   // 3. Client-Side Form Validation
-  document.getElementById('registerForm').addEventListener('submit', (e) => {
+  const registerForm = document.getElementById('registerForm');
+  if (registerForm) registerForm.addEventListener('submit', (e) => {
     let isValid = true;
     const fullName = document.getElementById('full_name').value.trim();
     const email = document.getElementById('email').value.trim();
@@ -301,7 +395,7 @@ unset($_SESSION['register_error']);
     document.getElementById('roleError').classList.toggle('visible', !role);
     if (!role) isValid = false;
 
-    if (pass.length < 8) isValid = false;
+    if (pass.length < 8 || !/[A-Z]/.test(pass) || !/[0-9]/.test(pass)) isValid = false;
 
     const match = pass === confirm && confirm.length > 0;
     document.getElementById('confirmError').classList.toggle('visible', !match);
@@ -309,6 +403,61 @@ unset($_SESSION['register_error']);
 
     if (!isValid) e.preventDefault();
   });
+
+  const otpGrid = document.getElementById('regOtpGrid');
+  if (otpGrid) {
+    const otpBoxes = Array.from(otpGrid.querySelectorAll('.otp-box'));
+    otpBoxes.forEach((box, index) => {
+      box.addEventListener('input', () => {
+        box.value = box.value.replace(/\D/g, '').slice(-1);
+        if (box.value && otpBoxes[index + 1]) otpBoxes[index + 1].focus();
+      });
+      box.addEventListener('keydown', (event) => {
+        if (event.key === 'Backspace' && !box.value && otpBoxes[index - 1]) otpBoxes[index - 1].focus();
+      });
+      box.addEventListener('paste', (event) => {
+        const pasted = (event.clipboardData || window.clipboardData).getData('text').replace(/\D/g, '').slice(0, 6);
+        if (!pasted) return;
+        event.preventDefault();
+        pasted.split('').forEach((digit, digitIndex) => {
+          if (otpBoxes[digitIndex]) otpBoxes[digitIndex].value = digit;
+        });
+        if (otpBoxes[Math.min(pasted.length, 5)]) otpBoxes[Math.min(pasted.length, 5)].focus();
+      });
+    });
+
+    const timerBadge = document.getElementById('regOtpTimer');
+    const resendButton = document.getElementById('regResendBtn');
+    const verifyButton = document.getElementById('regVerifyBtn');
+    let secondsLeft = Number(timerBadge.dataset.remaining || 0);
+    if (secondsLeft > 0) {
+      const countdown = window.setInterval(() => {
+        secondsLeft -= 1;
+        if (secondsLeft <= 0) {
+          window.clearInterval(countdown);
+          timerBadge.textContent = 'OTP expired';
+          timerBadge.style.background = 'var(--color-danger-bg, #FEE2E2)';
+          timerBadge.style.color = 'var(--color-danger, #B91C1C)';
+          otpBoxes.forEach((box) => { box.disabled = true; });
+          verifyButton.disabled = true;
+          verifyButton.style.opacity = '0.55';
+          verifyButton.style.cursor = 'not-allowed';
+          if (resendButton && !resendButton.hasAttribute('data-limit-reached')) {
+            resendButton.disabled = false;
+            resendButton.style.opacity = '';
+            resendButton.style.cursor = '';
+          }
+          return;
+        }
+        timerBadge.textContent = `Expires in 00:${String(secondsLeft).padStart(2, '0')}`;
+        if (resendButton) resendButton.textContent = `Resend OTP (00:${String(secondsLeft).padStart(2, '0')})`;
+      }, 1000);
+    }
+
+    if (resendButton && resendButton.disabled && <?php echo $reg_send_count >= 3 ? 'true' : 'false'; ?>) {
+      resendButton.setAttribute('data-limit-reached', 'true');
+    }
+  }
 </script>
 </body>
 </html>
