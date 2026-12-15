@@ -11,6 +11,7 @@ $pageTitles = [
     'reported-questions.php' => 'Reported Questions',
     'reported-answers.php' => 'Reported Answers',
     'reports.php' => 'Reports Management',
+    'moderation-history.php' => 'Moderation History',
     'settings.php' => 'Settings',
     'my_profile.php' => 'My Profile',
     'events.php' => 'Event Management'
