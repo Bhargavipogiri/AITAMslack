@@ -59,6 +59,10 @@ function renderEventCard($event) {
 
     ?>
     <article class="event-card"
+        data-details-url="event-details.php?id=<?= (int)$event['event_id'] ?>"
+        tabindex="0"
+        role="link"
+        aria-label="View <?= e($event['event_title']) ?> details"
         data-category="<?= e(strtolower($category)) ?>"
         data-title="<?= e($event['event_title']) ?>"
         data-description="<?= e($event['event_description']) ?>"
@@ -115,11 +119,6 @@ function renderEventCard($event) {
                 </div>
             </div>
 
-            <a href="event-details.php?id=<?= (int)$event['event_id'] ?>"
-   class="card-arrow"
-   aria-label="View <?= e($event['event_title']) ?> details">
-    <i data-lucide="arrow-up-right"></i>
-</a>
         </div>
     </article>
     <?php
@@ -759,7 +758,32 @@ try {
 
     filterEvents();
     lucide.createIcons();
+    // Make the entire event card clickable
+document.querySelectorAll('.event-card').forEach(card => {
 
+    card.style.cursor = 'pointer';
+
+    card.addEventListener('click', function(event) {
+
+        // Let existing links and buttons perform their own actions
+        if (event.target.closest('a, button')) {
+            return;
+        }
+
+        window.location.href = this.dataset.detailsUrl;
+    });
+
+    // Keyboard accessibility
+    card.addEventListener('keydown', function(event) {
+
+        if (event.key === 'Enter' || event.key === ' ') {
+            event.preventDefault();
+            window.location.href = this.dataset.detailsUrl;
+        }
+
+    });
+
+});
 </script>
 
 <?php include 'footer.php'; ?>
