@@ -550,11 +550,14 @@ try {
 
     $replyTableCheck = $conn->prepare(
         'SELECT COUNT(*)
-         FROM information_schema.tables
-         WHERE table_schema = DATABASE()
-           AND table_name = :table_name'
+         FROM sqlite_master
+         WHERE type = :table_type
+           AND name = :table_name'
     );
-    $replyTableCheck->execute(['table_name' => 'answer_replies']);
+    $replyTableCheck->execute([
+        'table_type' => 'table',
+        'table_name' => 'answer_replies',
+    ]);
     $answerRepliesAvailable = (int)$replyTableCheck->fetchColumn() > 0;
     $replyCountSelect = $answerRepliesAvailable
         ? "(
@@ -2193,6 +2196,186 @@ body[data-theme="dark"] .page-btn.active {
 </script>
 
 <script src="./assets/js/answer-replies.js" defer></script>
+<script>
+(function () {
+    'use strict';
+
+    const deletedReplyIds = new Map();
+    const pendingDeletes = new Set();
+
+    function findAnswerItem(element) {
+        return element.closest('.answer-item[data-answer-id]');
+    }
+
+    function setFeedback(answerItem, message, type) {
+        const feedback = answerItem.querySelector('[data-reply-feedback]');
+
+        if (!feedback) {
+            return;
+        }
+
+        feedback.textContent = message;
+        feedback.className = 'reply-feedback is-' + type;
+    }
+
+    function setReplyCount(answerItem, count) {
+        const countElement = answerItem.querySelector('[data-reply-count]');
+
+        if (countElement) {
+            countElement.textContent = String(count);
+        }
+    }
+
+    function getDeletedIds(answerId) {
+        if (!deletedReplyIds.has(answerId)) {
+            deletedReplyIds.set(answerId, new Set());
+        }
+
+        return deletedReplyIds.get(answerId);
+    }
+
+    function removeDeletedNodes(answerItem) {
+        const deletedIds = getDeletedIds(answerItem.dataset.answerId);
+        const replyList = answerItem.querySelector('[data-reply-list]');
+
+        if (!replyList) {
+            return;
+        }
+
+        replyList.querySelectorAll('[data-reply-id]').forEach(function (node) {
+            if (deletedIds.has(node.dataset.replyId)) {
+                node.remove();
+            }
+        });
+    }
+
+    function observeDeletedReplies(answerItem) {
+        const replyList = answerItem.querySelector('[data-reply-list]');
+
+        if (!replyList) {
+            return;
+        }
+
+        const observer = new MutationObserver(function () {
+            removeDeletedNodes(answerItem);
+        });
+
+        observer.observe(replyList, {
+            childList: true,
+            subtree: true,
+        });
+    }
+
+    document.querySelectorAll('.answer-item[data-answer-id]').forEach(
+        observeDeletedReplies
+    );
+
+    document.addEventListener('click', function (event) {
+        const deleteButton = event.target.closest(
+            '[data-reply-action="delete"][data-reply-id]'
+        );
+
+        if (!deleteButton) {
+            return;
+        }
+
+        const answerItem = findAnswerItem(deleteButton);
+
+        if (!answerItem) {
+            return;
+        }
+
+        event.preventDefault();
+        event.stopImmediatePropagation();
+
+        const answerId = answerItem.dataset.answerId;
+        const replyId = deleteButton.dataset.replyId;
+        const requestKey = answerId + ':' + replyId;
+
+        if (pendingDeletes.has(requestKey)) {
+            return;
+        }
+
+        if (!window.confirm('Delete this reply?')) {
+            return;
+        }
+
+        const replyNode = answerItem.querySelector(
+            '[data-reply-id="' + replyId + '"]'
+        );
+
+        if (!replyNode) {
+            return;
+        }
+
+        const csrfInput = answerItem.querySelector(
+            '[data-reply-form] input[name="csrf_token"]'
+        );
+
+        if (!csrfInput) {
+            setFeedback(answerItem, 'Unable to delete this reply.', 'error');
+            return;
+        }
+
+        const formData = new FormData();
+        formData.set('action', 'delete');
+        formData.set('answer_id', answerId);
+        formData.set('reply_id', replyId);
+        formData.set('csrf_token', csrfInput.value);
+
+        pendingDeletes.add(requestKey);
+        deleteButton.disabled = true;
+        deleteButton.setAttribute('aria-busy', 'true');
+        setFeedback(answerItem, 'Deleting reply...');
+
+        fetch('./answer-replies.php', {
+            method: 'POST',
+            headers: {
+                Accept: 'application/json',
+            },
+            body: formData,
+            credentials: 'same-origin',
+        }).then(function (response) {
+            return response.json().catch(function () {
+                throw new Error('The server returned an invalid response.');
+            }).then(function (payload) {
+                if (!response.ok || !payload.ok) {
+                    throw new Error(
+                        payload.error || 'Unable to delete this reply.'
+                    );
+                }
+
+                return payload;
+            });
+        }).then(function (payload) {
+            if (
+                String(payload.reply_id) !== String(replyId)
+                || !Number.isFinite(Number(payload.reply_count))
+            ) {
+                throw new Error('The server did not confirm the deletion.');
+            }
+
+            const deletedIds = getDeletedIds(answerId);
+            deletedIds.add(replyId);
+            replyNode.querySelectorAll('[data-reply-id]').forEach(
+                function (childNode) {
+                    deletedIds.add(childNode.dataset.replyId);
+                }
+            );
+
+            replyNode.remove();
+            setReplyCount(answerItem, Number(payload.reply_count));
+            setFeedback(answerItem, payload.message, 'success');
+        }).catch(function (error) {
+            setFeedback(answerItem, error.message, 'error');
+        }).finally(function () {
+            pendingDeletes.delete(requestKey);
+            deleteButton.disabled = false;
+            deleteButton.removeAttribute('aria-busy');
+        });
+    }, true);
+})();
+</script>
 
 </body>
 </html>
