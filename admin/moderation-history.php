@@ -61,12 +61,12 @@ $perPage = 10;
 $searchTextSql = static function (array $expressions): string {
     $terms = array_map(
         static function (string $expression): string {
-            return "COALESCE(CONVERT(({$expression}) USING utf8mb4) COLLATE utf8mb4_unicode_ci, '')";
+            return "COALESCE(CAST(({$expression}) AS TEXT), '')";
         },
         $expressions
     );
 
-    return "CONCAT_WS(' ', " . implode(', ', $terms) . ') COLLATE utf8mb4_unicode_ci';
+    return "CONCAT_WS(' ', " . implode(', ', $terms) . ')';
 };
 
 $moderationDescription = "
@@ -347,90 +347,7 @@ $activitySearchSql = $searchTextSql([
     'verified_fact.fact_text'
 ]);
 
-$activityHistorySql = "
-    SELECT
-        ({$activityDescription}) COLLATE utf8mb4_unicode_ci AS description,
-        logs.created_at AS created_at,
-        logs.id AS source_id,
-        0 AS source_order,
-        logs.module COLLATE utf8mb4_unicode_ci AS module,
-        logs.action_type COLLATE utf8mb4_unicode_ci AS action_type,
-        logs.target_id AS target_id,
-        logs.new_values COLLATE utf8mb4_unicode_ci AS new_values,
-        {$activitySearchSql} AS search_text
-    FROM admin_activity_logs logs
-    LEFT JOIN users affected_user
-        ON logs.module = 'users'
-       AND affected_user.user_id = logs.target_id
-    LEFT JOIN questions question_record
-        ON logs.module IN ('questions', 'question')
-       AND question_record.id = logs.target_id
-    LEFT JOIN answers answer_record
-        ON logs.module IN ('answers', 'answer')
-       AND answer_record.id = logs.target_id
-    LEFT JOIN events event_record
-        ON logs.module = 'events'
-       AND event_record.event_id = logs.target_id
-    LEFT JOIN user_reports user_report
-        ON logs.module = 'reports'
-       AND user_report.report_id = logs.target_id
-    LEFT JOIN reported_answers answer_report
-        ON logs.module = 'reported_answers'
-       AND answer_report.id = logs.target_id
-    LEFT JOIN answers reported_answer
-        ON reported_answer.id = answer_report.answer_id
-    LEFT JOIN questions reported_question
-        ON reported_question.id = reported_answer.question_id
-    LEFT JOIN verified_college_facts verified_fact
-        ON logs.module = 'verified_facts'
-       AND verified_fact.id = logs.target_id
-";
-
-$historySql = "
-    SELECT
-        activity.description,
-        activity.created_at,
-        activity.source_id,
-        activity.source_order,
-        activity.module,
-        activity.action_type,
-        activity.target_id,
-        activity.new_values,
-        activity.search_text
-    FROM (
-        SELECT
-            logged_activity.description,
-            logged_activity.created_at,
-            logged_activity.source_id,
-            logged_activity.source_order,
-            logged_activity.module,
-            logged_activity.action_type,
-            logged_activity.target_id,
-            logged_activity.new_values,
-            logged_activity.search_text
-        FROM ({$activityHistorySql}) logged_activity
-        WHERE NOT EXISTS (
-            SELECT 1
-            FROM ({$moderationHistorySql}) moderation
-            WHERE moderation.description = logged_activity.description
-              AND moderation.created_at = logged_activity.created_at
-        )
-
-        UNION ALL
-
-        SELECT
-            moderation.description,
-            moderation.created_at,
-            moderation.source_id,
-            moderation.source_order,
-            moderation.module,
-            moderation.action_type,
-            moderation.target_id,
-            moderation.new_values,
-            moderation.search_text
-        FROM ({$moderationHistorySql}) moderation
-    ) activity
-";
+$historySql = $moderationHistorySql;
 
 $filters = [];
 $filterParams = [];
