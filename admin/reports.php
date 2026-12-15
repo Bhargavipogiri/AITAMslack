@@ -6,6 +6,9 @@ require_admin();
 
 require_once __DIR__ . '/includes/db.php';
 require_once __DIR__ . '/includes/user-restrictions.php';
+require_once __DIR__ . '/../includes/otp_mailer.php';
+require_once __DIR__ . '/../includes/report_schema.php';
+ensureUserReportsGuestSchema($pdo);
 
 /* =========================================
    HELPER FUNCTION
@@ -163,13 +166,22 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $pdo->beginTransaction();
 
             $previousReport = $pdo->prepare(
-                'SELECT status, admin_notes
-                 FROM user_reports
-                 WHERE report_id = :report_id
+                'SELECT
+                    r.status,
+                    r.admin_notes,
+                    r.subject,
+                    COALESCE(NULLIF(u.full_name, \'\'), \'User\') AS full_name,
+                    COALESCE(NULLIF(r.reporter_email, \'\'), u.email) AS email
+                 FROM user_reports r
+                 LEFT JOIN users u ON u.user_id = r.user_id
+                 WHERE r.report_id = :report_id
                  FOR UPDATE'
             );
             $previousReport->execute([':report_id' => $reportId]);
             $previousValues = $previousReport->fetch(PDO::FETCH_ASSOC);
+            if (!$previousValues) {
+                throw new RuntimeException('Report not found.');
+            }
 
             $stmt = $pdo->prepare("
                 UPDATE user_reports
@@ -206,7 +218,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     ':description' => $statusDescription[$newStatus]
                         ?? 'Administrator updated a report',
                     ':old_values' => json_encode(
-                        $previousValues ?: [],
+                        [
+                            'status' => $previousValues['status'],
+                            'admin_notes' => $previousValues['admin_notes'],
+                        ],
                         JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE
                     ),
                     ':new_values' => json_encode(
@@ -219,7 +234,32 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
             $pdo->commit();
 
+            $emailFlash = 'Reporter notification email sent.';
+            try {
+                $emailResult = sendReportStatusUpdateEmail(
+                    (string)$previousValues['email'],
+                    (string)$previousValues['full_name'],
+                    (int)$reportId,
+                    (string)$previousValues['subject'],
+                    $newStatus,
+                    $adminNotes
+                );
+                if (empty($emailResult['ok'])) {
+                    $mailError = (string)($emailResult['error'] ?? 'Unknown mail delivery error.');
+                    error_log('Report status email failed for report #' . $reportId . ': ' . $mailError);
+                    $emailFlash = 'Reporter notification email could not be sent.';
+                }
+            } catch (Throwable $mailException) {
+                error_log(
+                    'Report status email failed for report #' . $reportId . ': '
+                    . $mailException->getMessage()
+                );
+                $emailFlash = 'Reporter notification email could not be sent.';
+            }
+
             $_SESSION['csrf_token'] = bin2hex(random_bytes(32));
+            $_SESSION['reports_flash_message'] = 'Report updated successfully. ' . $emailFlash;
+            $_SESSION['reports_flash_type'] = 'success';
 
             header('Location: reports.php?updated=1');
             exit;
@@ -251,7 +291,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
    SUCCESS MESSAGE
 ========================================= */
 
-if (isset($_GET['updated'])) {
+if (isset($_GET['updated']) && $success === '') {
     $success = 'Report updated successfully.';
 }
 
@@ -318,8 +358,8 @@ if ($search !== '') {
         ur.subject LIKE ?
         OR ur.description LIKE ?
         OR ur.report_type LIKE ?
-        OR u.full_name LIKE ?
-        OR u.email LIKE ?
+        OR COALESCE(NULLIF(u.full_name, ''), 'User') LIKE ?
+        OR COALESCE(NULLIF(ur.reporter_email, ''), u.email) LIKE ?
     )";
 
     $keyword = '%' . $search . '%';
@@ -353,7 +393,7 @@ if (!empty($where)) {
 $countSql = "
     SELECT COUNT(*)
     FROM user_reports ur
-    INNER JOIN users u
+    LEFT JOIN users u
         ON u.user_id = ur.user_id
     $whereSql
 ";
@@ -390,15 +430,15 @@ $reportsSql = "
         ur.created_at,
         ur.updated_at,
 
-        u.full_name,
-        u.email,
+        COALESCE(NULLIF(u.full_name, ''), 'User') AS full_name,
+        COALESCE(NULLIF(ur.reporter_email, ''), u.email) AS email,
         u.department,
         u.role,
         u.status AS user_status
 
     FROM user_reports ur
 
-    INNER JOIN users u
+    LEFT JOIN users u
         ON u.user_id = ur.user_id
 
     $whereSql
@@ -1155,18 +1195,20 @@ $reports = $reportsStmt->fetchAll(PDO::FETCH_ASSOC);
                                         >
                                             <i class="bi bi-eye"></i>
                                         </button>
-                                        <button
-                                            type="button"
-                                            class="restrict-user-btn report-restriction-trigger"
-                                            title="<?= $userIsBlocked ? 'Unblock report submitter' : 'Block report submitter' ?>"
-                                            aria-label="<?= $userIsBlocked ? 'Unblock report submitter' : 'Block report submitter' ?>"
-                                            data-user-id="<?= e($report['user_id']) ?>"
-                                            data-name="<?= e($report['full_name']) ?>"
-                                            data-email="<?= e($report['email']) ?>"
-                                            data-status="<?= e($report['user_status']) ?>"
-                                        >
-                                            <i class="bi <?= $userIsBlocked ? 'bi-person-check' : 'bi-person-slash' ?>"></i>
-                                        </button>
+                                        <?php if (!empty($report['user_id'])): ?>
+                                            <button
+                                                type="button"
+                                                class="restrict-user-btn report-restriction-trigger"
+                                                title="<?= $userIsBlocked ? 'Unblock report submitter' : 'Block report submitter' ?>"
+                                                aria-label="<?= $userIsBlocked ? 'Unblock report submitter' : 'Block report submitter' ?>"
+                                                data-user-id="<?= e($report['user_id']) ?>"
+                                                data-name="<?= e($report['full_name']) ?>"
+                                                data-email="<?= e($report['email']) ?>"
+                                                data-status="<?= e($report['user_status']) ?>"
+                                            >
+                                                <i class="bi <?= $userIsBlocked ? 'bi-person-check' : 'bi-person-slash' ?>"></i>
+                                            </button>
+                                        <?php endif; ?>
                                     </div>
                                 </td>
 

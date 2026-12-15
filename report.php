@@ -2,6 +2,9 @@
 require_once __DIR__ . '/includes/bootstrap.php';
 
 require_once 'lesder-db.php';
+require_once __DIR__ . '/includes/report_schema.php';
+require_once __DIR__ . '/includes/otp_mailer.php';
+ensureUserReportsGuestSchema($conn);
 
 if (!function_exists('e')) {
     function e($value) {
@@ -16,6 +19,8 @@ $report_type = '';
 $subject = '';
 $description = '';
 $priority = 'normal';
+$reporter_email = '';
+$isLoggedIn = !empty($_SESSION['user_id']);
 
 $allowed_types = [
     'inappropriate_content',
@@ -36,25 +41,40 @@ if (empty($_SESSION['report_csrf'])) {
 /* Handle report submission */
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
-    $report_type = trim($_POST['report_type'] ?? '');
-    $subject = trim($_POST['subject'] ?? '');
-    $description = trim($_POST['description'] ?? '');
-    $priority = trim($_POST['priority'] ?? 'normal');
+    $report_type = is_string($_POST['report_type'] ?? null)
+        ? trim($_POST['report_type'])
+        : '';
+    $subject = is_string($_POST['subject'] ?? null)
+        ? trim($_POST['subject'])
+        : '';
+    $description = is_string($_POST['description'] ?? null)
+        ? trim($_POST['description'])
+        : '';
+    $priority = is_string($_POST['priority'] ?? null)
+        ? trim($_POST['priority'])
+        : 'normal';
+    $reporterEmailInput = $_POST['reporter_email'] ?? '';
+    $reporter_email = is_string($reporterEmailInput)
+        ? strtolower(trim($reporterEmailInput))
+        : '';
 
     $csrfToken = $_POST['csrf_token'] ?? '';
 
-    $userId = filter_var(
-        $_SESSION['user_id'] ?? null,
-        FILTER_VALIDATE_INT
-    );
+    $userId = $isLoggedIn
+        ? filter_var($_SESSION['user_id'], FILTER_VALIDATE_INT)
+        : null;
 
-    if (!hash_equals($_SESSION['report_csrf'], $csrfToken)) {
+    if (!is_string($csrfToken) || !hash_equals($_SESSION['report_csrf'], $csrfToken)) {
 
         $error = 'Invalid form submission. Please refresh and try again.';
 
-    } elseif (!$userId || $userId <= 0) {
+    } elseif ($isLoggedIn && (!$userId || $userId <= 0)) {
 
-        $error = 'Please log in before submitting a report.';
+        $error = 'Unable to verify your account. Please sign in again.';
+
+    } elseif (!$isLoggedIn && !filter_var($reporter_email, FILTER_VALIDATE_EMAIL)) {
+
+        $error = 'Please enter a valid email address.';
 
     } elseif (
         !in_array($report_type, $allowed_types, true) ||
@@ -76,11 +96,26 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     } else {
 
         try {
+            $recipientName = 'Guest';
+            $recipientEmail = $reporter_email;
+            if ($isLoggedIn) {
+                $reporterStmt = $conn->prepare(
+                    'SELECT full_name, email FROM users WHERE user_id = :user_id LIMIT 1'
+                );
+                $reporterStmt->execute([':user_id' => $userId]);
+                $reporter = $reporterStmt->fetch(PDO::FETCH_ASSOC);
+                if (!$reporter) {
+                    throw new RuntimeException('Unable to find the logged-in report submitter.');
+                }
+
+                $recipientName = (string)$reporter['full_name'];
+                $recipientEmail = (string)$reporter['email'];
+            }
 
             $sql = "INSERT INTO user_reports
-                    (user_id, report_type, subject, description, priority)
+                    (user_id, reporter_email, report_type, subject, description, priority)
                     VALUES
-                    (:user_id, :report_type, :subject, :description, :priority)";
+                    (:user_id, :reporter_email, :report_type, :subject, :description, :priority)";
 
             $stmt = $conn->prepare($sql);
 
@@ -88,6 +123,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
             $stmt->execute([
                 ':user_id' => $userId,
+                ':reporter_email' => $recipientEmail,
                 ':report_type' => $report_type,
                 ':subject' => $subject,
                 ':description' => $description,
@@ -112,6 +148,27 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             // Save both operations together
             $conn->commit();
 
+            try {
+                $emailResult = sendReportSubmittedEmail(
+                    $recipientEmail,
+                    $recipientName,
+                    $reportId,
+                    $subject,
+                    $priority
+                );
+                if (empty($emailResult['ok'])) {
+                    error_log(
+                        'Report submission email failed for report #' . $reportId . ': '
+                        . (string)($emailResult['error'] ?? 'Unknown mail delivery error.')
+                    );
+                }
+            } catch (Throwable $mailException) {
+                error_log(
+                    'Report submission email failed for report #' . $reportId . ': '
+                    . $mailException->getMessage()
+                );
+            }
+
             $success = 'Your report has been submitted successfully.';
 
             /* Clear submitted values */
@@ -119,11 +176,12 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $subject = '';
             $description = '';
             $priority = 'normal';
+            $reporter_email = '';
 
             /* Generate a fresh token */
             $_SESSION['report_csrf'] = bin2hex(random_bytes(32));
 
-        } catch (PDOException $ex) {
+        } catch (Throwable $ex) {
 
             error_log('Report submission error: ' . $ex->getMessage());
 
@@ -630,6 +688,27 @@ body[data-theme="dark"] .info-card {
                     </select>
 
                 </div>
+
+
+                <?php if (!$isLoggedIn): ?>
+                    <div class="form-group">
+
+                        <label for="reporter_email">
+                            Your Email Address *
+                        </label>
+
+                        <input
+                            type="email"
+                            id="reporter_email"
+                            name="reporter_email"
+                            placeholder="you@example.com"
+                            autocomplete="email"
+                            value="<?= e($reporter_email) ?>"
+                            required
+                        >
+
+                    </div>
+                <?php endif; ?>
 
 
                 <!-- SUBJECT -->

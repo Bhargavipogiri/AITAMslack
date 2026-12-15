@@ -1182,9 +1182,14 @@ body[data-theme="dark"] .page-btn.active {
                 $isPublished = $publicationStatus === 'APPROVED';
 
                 $isPendingReview = $publicationStatus === 'PENDING';
+                $questionStatus = (string)($question['status'] ?? '');
 
                 $displayStatus = $isPublished
-                    ? (string)($question['status'] ?? '')
+                    ? (
+                        strcasecmp(trim($questionStatus), 'Pending') === 0
+                            ? 'Unanswered'
+                            : $questionStatus
+                    )
                     : (
                         $isPendingReview
                             ? 'Pending review'
@@ -1195,7 +1200,7 @@ body[data-theme="dark"] .page-btn.active {
                     ? 'pending-review'
                     : (
                         $isPublished
-                            ? strtolower(trim($displayStatus))
+                            ? strtolower(trim($questionStatus))
                             : 'rejected-review'
                     );
 
@@ -1222,14 +1227,6 @@ body[data-theme="dark"] .page-btn.active {
                             <span class="status <?= e($statusClass) ?>">
                                 <?= e($displayStatus) ?>
                             </span>
-
-                            <?php if ($isPublished): ?>
-
-                                <span class="publication-status">
-                                    Published
-                                </span>
-
-                            <?php endif; ?>
 
                         </div>
                     </div>
