@@ -175,8 +175,7 @@ function collegeKnowledgeSearchTerms(string $text): array
     return array_slice($terms, 0, 40);
 }
 
-function retrieveCollegeKnowledgeEvidence(
-    PDO $pdo,
+function retrieveCollegeKnowledgeFileEvidence(
     string $category,
     string $query,
     int $limit = 5
@@ -186,9 +185,90 @@ function retrieveCollegeKnowledgeEvidence(
         return ['ok' => false, 'api_status' => 'invalid_category', 'evidence' => []];
     }
 
+    $knowledgeBase = loadCollegeKnowledgeBase();
+    $content = collegeKnowledgeBaseText($knowledgeBase, $categoryCode);
+    if ($content === null) {
+        return [
+            'ok' => false,
+            'api_status' => $knowledgeBase['api_status'] ?? 'knowledge_base_unavailable',
+            'evidence' => [],
+        ];
+    }
+
     $terms = collegeKnowledgeSearchTerms($query);
     if ($terms === []) {
         return ['ok' => true, 'api_status' => 'ok', 'evidence' => []];
+    }
+
+    $chunks = collegeKnowledgeTextChunks($content, 1200);
+    $ranked = [];
+    foreach ($chunks as $index => $chunk) {
+        $normalizedChunk = function_exists('mb_strtolower')
+            ? mb_strtolower($chunk, 'UTF-8')
+            : strtolower($chunk);
+        $score = 0.0;
+        foreach ($terms as $term) {
+            $frequency = substr_count($normalizedChunk, $term);
+            if ($frequency > 0) {
+                $score += min($frequency, 3) * (1 + log(1 + strlen($term)));
+            }
+        }
+
+        if ($score < 1) {
+            continue;
+        }
+
+        $ranked[] = [
+            'source_url' => '',
+            'page_title' => strtoupper(str_replace('_', ' ', $categoryCode)),
+            'source_type' => 'knowledge_file',
+            'retrieved_at' => null,
+            'last_modified' => null,
+            'chunk_text' => $chunk,
+            'score' => $score,
+            'chunk_index' => $index,
+        ];
+    }
+
+    usort(
+        $ranked,
+        static function (array $left, array $right): int {
+            $scoreComparison = $right['score'] <=> $left['score'];
+            return $scoreComparison !== 0
+                ? $scoreComparison
+                : $left['chunk_index'] <=> $right['chunk_index'];
+        }
+    );
+
+    return [
+        'ok' => true,
+        'api_status' => 'ok',
+        'evidence' => array_slice($ranked, 0, max(1, min($limit, 10))),
+    ];
+}
+
+function retrieveCollegeKnowledgeEvidence(
+    PDO $pdo,
+    string $category,
+    string $query,
+    int $limit = 5
+): array {
+    $fileResult = retrieveCollegeKnowledgeFileEvidence(
+        $category,
+        $query,
+        min(3, max(1, $limit))
+    );
+    $fileEvidence = is_array($fileResult['evidence'] ?? null)
+        ? $fileResult['evidence']
+        : [];
+    $categoryCode = collegeKnowledgeBaseCategory($category);
+    if ($categoryCode === null) {
+        return ['ok' => false, 'api_status' => 'invalid_category', 'evidence' => []];
+    }
+
+    $terms = collegeKnowledgeSearchTerms($query);
+    if ($terms === []) {
+        return ['ok' => true, 'api_status' => 'ok', 'evidence' => $fileEvidence];
     }
 
     $categoryValue = $categoryCode === 'CAMPUS_LIFE'
@@ -257,7 +337,14 @@ function retrieveCollegeKnowledgeEvidence(
         $rows = $statement->fetchAll(PDO::FETCH_ASSOC);
     } catch (PDOException $exception) {
         error_log('AITAM source retrieval failed: ' . $exception->getMessage());
-        return ['ok' => false, 'api_status' => 'source_index_unavailable', 'evidence' => []];
+        $fallback = retrieveCollegeKnowledgeFileEvidence($category, $query, $limit);
+        return [
+            'ok' => !empty($fallback['ok']),
+            'api_status' => !empty($fallback['ok']) ? 'ok' : 'source_index_unavailable',
+            'evidence' => is_array($fallback['evidence'] ?? null)
+                ? $fallback['evidence']
+                : [],
+        ];
     }
 
     $documentFrequency = array_fill_keys($terms, 0);
@@ -319,7 +406,23 @@ function retrieveCollegeKnowledgeEvidence(
 
     $evidence = [];
     $seenChunks = [];
+    foreach ($fileEvidence as $item) {
+        $chunkKey = hash(
+            'sha256',
+            (string)($item['page_title'] ?? '') . "\n" .
+                (string)($item['chunk_text'] ?? '')
+        );
+        $seenChunks[$chunkKey] = true;
+        $evidence[] = $item;
+        if (count($evidence) >= max(1, min($limit, 10))) {
+            break;
+        }
+    }
     foreach ($ranked as $row) {
+        if (count($evidence) >= max(1, min($limit, 10))) {
+            break;
+        }
+
         $parts = parse_url((string)$row['source_url']);
         $host = strtolower((string)($parts['host'] ?? ''));
         if (str_starts_with($host, 'www.')) {
@@ -337,9 +440,6 @@ function retrieveCollegeKnowledgeEvidence(
         }
         $seenChunks[$chunkKey] = true;
         $evidence[] = $row;
-        if (count($evidence) >= max(1, min($limit, 10))) {
-            break;
-        }
     }
 
     return [

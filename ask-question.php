@@ -131,7 +131,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 );
             }
 
-            /* GROQ MUST VALIDATE THE TITLE AND DESCRIPTION BEFORE SAVING */
+            /* AI validation must approve both the title and description before saving. */
 
             if (groqRateLimitAllowed($userId, 'question')) {
                 $moderation = moderateQuestion(
@@ -148,7 +148,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             }
 
             error_log(
-                'Question Grok validation status: ' .
+                'Question AI validation status: ' .
                 ($moderation['api_status'] ?? 'unknown')
             );
             $questionDecision = collegeQuestionKnowledgeBaseDecision(
@@ -158,8 +158,11 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
             /* SAVE ONLY AN EXPLICIT ACCEPT RESULT */
 
-            if (($questionDecision['result'] ?? '') === 'UNAVAILABLE') {
-                $errors[] = 'AI validation is temporarily unavailable. Please try again later.';
+            if (($questionDecision['result'] ?? '') === 'API_ERROR') {
+                $errors[] = (string)($questionDecision['explanation'] ??
+                    collegeValidationUnavailableMessage(
+                        (string)($questionDecision['api_status'] ?? 'request_failed')
+                    ));
 
             } elseif (($questionDecision['result'] ?? '') === 'REJECT') {
                 $errors[] = 'Your question must be clear and related to one of the AITAM categories. ' .
@@ -172,7 +175,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     'question',
                     'RELEVANT_AND_SUPPORTED',
                     $selectedCategory,
-                    'groq_knowledge_base',
+                    'xai_knowledge_base',
                     $moderation['model'] ?? null
                 );
 
@@ -636,7 +639,7 @@ document.addEventListener('DOMContentLoaded', function () {
 
     form.addEventListener('submit', function () {
         submitButton.disabled = true;
-        submitButton.textContent = 'Submitting...';
+        submitButton.textContent = 'Validating and submitting...';
     });
 
 });
