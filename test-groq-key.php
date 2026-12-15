@@ -64,7 +64,6 @@ foreach ($keys as $entry) {
                 ],
                 ['role' => 'user', 'content' => 'Connectivity check.'],
             ],
-            'response_format' => ['type' => 'json_object'],
             'max_completion_tokens' => 64,
             'n' => 1,
             'stream' => false,

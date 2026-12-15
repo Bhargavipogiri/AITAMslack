@@ -49,6 +49,49 @@ function groqDisabledKeyMarkerPath(int $slot, string $fingerprint): string
         DIRECTORY_SEPARATOR . $name;
 }
 
+function groqProviderCooldownMarkerPath(): string
+{
+    return rtrim(sys_get_temp_dir(), DIRECTORY_SEPARATOR) .
+        DIRECTORY_SEPARATOR . 'aitamslack-groq-provider-cooldown.marker';
+}
+
+function groqProviderCooldownSecondsRemaining(): int
+{
+    $path = groqProviderCooldownMarkerPath();
+    if (!is_file($path)) {
+        return 0;
+    }
+
+    $until = filter_var(
+        file_get_contents($path),
+        FILTER_VALIDATE_INT,
+        ['options' => ['min_range' => 1]]
+    );
+    if ($until === false) {
+        @unlink($path);
+        return 0;
+    }
+
+    $remaining = (int)$until - time();
+    if ($remaining <= 0) {
+        @unlink($path);
+        return 0;
+    }
+
+    return $remaining;
+}
+
+function groqSetProviderCooldown(int $seconds): void
+{
+    $seconds = max(30, min(3600, $seconds));
+    $until = time() + $seconds;
+    @file_put_contents(
+        groqProviderCooldownMarkerPath(),
+        (string)$until,
+        LOCK_EX
+    );
+}
+
 function groqKeyIsDisabled(
     int $slot,
     string $fingerprint,
@@ -435,6 +478,33 @@ function groqClientRequest(
     }
 
     if ($method === 'POST') {
+        $cooldownRemaining = groqProviderCooldownSecondsRemaining();
+        if ($cooldownRemaining > 0) {
+            groqClientLogDiagnostic(
+                $requestType,
+                'none',
+                429,
+                'provider_cooldown_active',
+                $configuredModel,
+                (int)round((microtime(true) - $requestStarted) * 1000),
+                false,
+                [],
+                0,
+                $cooldownRemaining
+            );
+            return [
+                'ok' => false,
+                'api_status' => 'rate_limited',
+                'http_status' => 429,
+                'attempt_count' => 0,
+                'failover_attempted' => false,
+                'request_duration_ms' => (int)round((microtime(true) - $requestStarted) * 1000),
+                'retry_after_seconds' => $cooldownRemaining,
+            ];
+        }
+    }
+
+    if ($method === 'POST') {
         try {
             $requestBody = json_encode(
                 $payload ?? [],
@@ -641,7 +711,10 @@ function groqClientRequest(
             continue;
         }
         if ($httpStatus === 429) {
-            if ($retryAfterSeconds !== null && $retryAfterSeconds > 0) {
+            if ($retryAfterSeconds !== null) {
+                if ($transport === null) {
+                    groqSetProviderCooldown(max(30, $retryAfterSeconds));
+                }
                 break;
             }
             if ($rateLimitRetryUsed) {

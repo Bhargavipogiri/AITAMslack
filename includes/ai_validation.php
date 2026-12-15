@@ -536,7 +536,6 @@ function collegeValidationApiRequest(array $payload): array
     $request = [
         'model' => $model,
         'messages' => $input,
-        'response_format' => ['type' => 'json_object'],
         'max_completion_tokens' => max(
             1,
             min(500, (int)($payload['max_output_tokens'] ?? 200))
@@ -544,6 +543,7 @@ function collegeValidationApiRequest(array $payload): array
         'n' => 1,
         'stream' => false,
         'temperature' => 0,
+        'reasoning_effort' => 'low',
     ];
 
     return groqApiRequest('POST', 'chat/completions', $request);

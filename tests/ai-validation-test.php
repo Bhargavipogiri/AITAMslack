@@ -814,7 +814,7 @@ foreach ($acceptedReplyExamples as $index => [$replyText, $replyType]) {
     );
     $expect(
         ($capturedRequest['model'] ?? null) === groqModerationModel() &&
-            ($capturedRequest['response_format']['type'] ?? null) === 'json_object' &&
+            !isset($capturedRequest['response_format']) &&
             ($capturedRequest['max_completion_tokens'] ?? null) === 300 &&
                 ($capturedRequest['n'] ?? null) === 1 &&
                 !array_key_exists('search_parameters', $capturedRequest) &&

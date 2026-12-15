@@ -12,8 +12,8 @@ if ($lines === false) {
     error_log('AI CONFIGURATION ERROR: Unable to read .env file.');
     return;
 }
-foreach ($lines as $line) {
-    $line = trim($line);
+for ($index = 0, $lineCount = count($lines); $index < $lineCount; $index++) {
+    $line = trim($lines[$index]);
 
     if ($line === '' || strpos($line, '#') === 0) {
         continue;
@@ -31,6 +31,13 @@ foreach ($lines as $line) {
 
     $name = trim(substr($line, 0, $separator));
     $value = trim(substr($line, $separator + 1));
+
+    if ($name === 'GROQ_API_KEY') {
+        while (str_ends_with($value, ',') && $index + 1 < $lineCount) {
+            $index++;
+            $value .= trim($lines[$index]);
+        }
+    }
 
     if (!preg_match('/^[A-Za-z_][A-Za-z0-9_]*$/', $name)) {
         continue;

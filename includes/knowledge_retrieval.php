@@ -247,6 +247,46 @@ function retrieveCollegeKnowledgeFileEvidence(
     ];
 }
 
+function retrieveCollegeKnowledgeAllFilesEvidence(
+    string $query,
+    int $limit = 8
+): array {
+    $ranked = [];
+    foreach (collegeKnowledgeBaseFiles() as $category => $filename) {
+        $result = retrieveCollegeKnowledgeFileEvidence(
+            $category,
+            $query,
+            max(2, min(4, $limit))
+        );
+        foreach (($result['evidence'] ?? []) as $item) {
+            if (!is_array($item)) {
+                continue;
+            }
+            $item['category_hint'] = $category;
+            $ranked[] = $item;
+        }
+    }
+
+    usort(
+        $ranked,
+        static function (array $left, array $right): int {
+            $scoreComparison = (float)($right['score'] ?? 0) <=> (float)($left['score'] ?? 0);
+            return $scoreComparison !== 0
+                ? $scoreComparison
+                : strcmp(
+                    (string)($left['category_hint'] ?? ''),
+                    (string)($right['category_hint'] ?? '')
+                );
+        }
+    );
+
+    return [
+        'ok' => true,
+        'api_status' => 'ok',
+        'evidence' => array_slice($ranked, 0, max(1, min($limit, 12))),
+    ];
+}
+
 function retrieveCollegeKnowledgeEvidence(
     PDO $pdo,
     string $category,
