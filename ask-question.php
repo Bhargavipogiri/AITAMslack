@@ -112,6 +112,14 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     /* DATABASE AND AI VALIDATION */
 
     if ($errors === []) {
+        $basicQuality = moderationBasicQualityCheck('question', $old['title'] . ' ' . $old['body']);
+        if (!$basicQuality['ok']) {
+            $errors[] = (string)$basicQuality['reason'];
+        }
+
+    }
+
+    if ($errors === []) {
 
         $connection = db();
 

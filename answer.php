@@ -324,6 +324,23 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             exit();
         }
 
+        $basicQuality = moderationBasicQualityCheck('answer', $answerText);
+        if (!$basicQuality['ok']) {
+            $_SESSION['flash']['answer_submission_draft'] = [
+                'question_id' => (int)$questionId,
+                'answer_text' => $answerText,
+            ];
+            $_SESSION['flash']['answer_rejection_reason'] =
+                (string)$basicQuality['reason'];
+            header('Location: ' . $buildAnswerUrl(
+                (int)$questionId,
+                $searchQuery,
+                $selectedCategory,
+                array_merge($redirectPageExtra, ['error' => 'rejected'])
+            ));
+            exit();
+        }
+
         /*
          * Check for duplicate answers.
          */

@@ -111,6 +111,28 @@ $expect(
     'Knowledge-base category selection did not validate the supported categories.'
 );
 $expect(
+    !moderationBasicQualityCheck('question', 'aitpinbv')['ok'] &&
+        !moderationBasicQualityCheck('question', 'asdfghjkl')['ok'] &&
+        !moderationBasicQualityCheck('question', '123456789')['ok'] &&
+        !moderationBasicQualityCheck('question', 'Hello buy my product visit my website')['ok'],
+    'Gibberish, numeric-only, and promotional questions were not rejected locally.'
+);
+$expect(
+    moderationBasicQualityCheck(
+        'question',
+        'How can I download my semester hall ticket?'
+    )['ok'] &&
+        moderationBasicQualityCheck(
+            'answer',
+            'https://www.adityatekkali.edu.in/'
+        )['ok'] &&
+        moderationBasicQualityCheck(
+            'reply',
+            'Thank you.'
+        )['ok'],
+    'Meaningful questions, official URLs, and conversational replies were rejected by local quality checks.'
+);
+$expect(
     in_array(
         'https://adityatekkali.edu.in/departments.php',
         collegeKnowledgeBaseOfficialUrls('Academics'),

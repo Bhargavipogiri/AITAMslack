@@ -635,8 +635,7 @@ function validateKnowledgeBaseModerationResponse(
 
         $accepted = $accepted &&
             $response['answer_relevant'] === true &&
-            $response['factually_supported'] === true &&
-            $response['is_complete'] === true;
+            $response['factually_supported'] === true;
     }
 
     $reason = preg_replace('/[\r\n\t]+/', ' ', trim($response['reason']));
@@ -1317,6 +1316,66 @@ function consumeModerationSubmissionToken(
     unset($_SESSION['moderation_submission_tokens'][$key]);
 
     return true;
+}
+
+function moderationBasicQualityCheck(string $contentType, string $text): array
+{
+    $text = trim($text);
+    $length = function_exists('mb_strlen')
+        ? mb_strlen($text, 'UTF-8')
+        : strlen($text);
+
+    if ($text === '') {
+        return [
+            'ok' => false,
+            'reason' => 'The submission cannot be empty.',
+        ];
+    }
+
+    $letters = preg_match_all('/[\p{L}]/u', $text);
+    $words = preg_split('/[^\p{L}\p{N}]+/u', $text, -1, PREG_SPLIT_NO_EMPTY);
+    $words = is_array($words) ? $words : [];
+    $meaningfulWords = array_filter(
+        $words,
+        static fn(string $word): bool => mb_strlen($word, 'UTF-8') >= 3
+            && !preg_match('/^(.)\1{2,}$/u', $word)
+    );
+    $minimumMeaningfulWords = in_array($contentType, ['reply'], true) ? 1 : 2;
+
+    $symbolOnly = preg_match('/[\p{L}\p{N}]/u', $text) !== 1;
+    $longTokenRun = preg_match('/[A-Za-z]{24,}/', $text) === 1;
+    $vowels = preg_match_all('/[aeiou]/iu', $text);
+    $letterCount = is_int($letters) ? $letters : 0;
+    $vowelCount = is_int($vowels) ? $vowels : 0;
+    $lowVowelRatio = $letterCount >= 8
+        && $vowelCount / max(1, $letterCount) < 0.12;
+
+    $normalized = function_exists('mb_strtolower')
+        ? mb_strtolower($text, 'UTF-8')
+        : strtolower($text);
+    $spamText = str_contains($normalized, 'buy my product')
+        || str_contains($normalized, 'visit my website')
+        || str_contains($normalized, 'click here');
+    $officialUrl = $contentType === 'answer'
+        && preg_match('/^https?:\/\/[^\s]+$/iu', $text) === 1;
+
+    if (
+        $length < ($contentType === 'reply' ? 2 : 3)
+        || $symbolOnly
+        || $longTokenRun
+        || $lowVowelRatio
+        || (!$officialUrl && count($meaningfulWords) < $minimumMeaningfulWords)
+        || $spamText
+    ) {
+        return [
+            'ok' => false,
+            'reason' => $spamText
+                ? 'Advertising or promotional spam is not allowed.'
+                : 'The submission appears to be gibberish or does not contain enough meaningful text.',
+        ];
+    }
+
+    return ['ok' => true, 'reason' => ''];
 }
 
 function moderationTextTokens(string $text): array

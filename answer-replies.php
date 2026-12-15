@@ -627,6 +627,14 @@ try {
         ], 422);
     }
 
+    $basicQuality = moderationBasicQualityCheck('reply', $content);
+    if (!$basicQuality['ok']) {
+        replyJsonResponse([
+            'ok' => false,
+            'error' => (string)$basicQuality['reason'],
+        ], 422);
+    }
+
     /*
     |--------------------------------------------------------------------------
     | Validate parent reply
