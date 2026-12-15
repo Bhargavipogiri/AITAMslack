@@ -60,6 +60,12 @@ function replyLength(string $content): int
         : strlen($content);
 }
 
+/*
+|--------------------------------------------------------------------------
+| Fetch reply details
+|--------------------------------------------------------------------------
+*/
+
 function replyForResponse(PDO $pdo, int $replyId, ?int $currentUserId): ?array
 {
     $statement = $pdo->prepare(
@@ -83,6 +89,7 @@ function replyForResponse(PDO $pdo, int $replyId, ?int $currentUserId): ?array
          WHERE r.id = :id
          LIMIT 1'
     );
+
     $statement->execute([':id' => $replyId]);
     $reply = $statement->fetch(PDO::FETCH_ASSOC);
 
@@ -96,6 +103,12 @@ function replyForResponse(PDO $pdo, int $replyId, ?int $currentUserId): ?array
     return $reply;
 }
 
+/*
+|--------------------------------------------------------------------------
+| Count only visible replies
+|--------------------------------------------------------------------------
+*/
+
 function replyCount(PDO $pdo, int $answerId): int
 {
     $statement = $pdo->prepare(
@@ -105,10 +118,17 @@ function replyCount(PDO $pdo, int $answerId): int
            AND publication_status = \'APPROVED\'
            AND deleted_at IS NULL'
     );
+
     $statement->execute([':answer_id' => $answerId]);
 
     return (int)$statement->fetchColumn();
 }
+
+/*
+|--------------------------------------------------------------------------
+| Check answer availability
+|--------------------------------------------------------------------------
+*/
 
 function replyAnswerExists(PDO $pdo, int $answerId): ?array
 {
@@ -127,11 +147,18 @@ function replyAnswerExists(PDO $pdo, int $answerId): ?array
            AND q.publication_status = \'APPROVED\'
          LIMIT 1'
     );
+
     $statement->execute([':id' => $answerId]);
     $answer = $statement->fetch(PDO::FETCH_ASSOC);
 
     return $answer ?: null;
 }
+
+/*
+|--------------------------------------------------------------------------
+| Submission token functions
+|--------------------------------------------------------------------------
+*/
 
 function replySubmissionByToken(PDO $pdo, string $submissionToken): ?array
 {
@@ -148,6 +175,7 @@ function replySubmissionByToken(PDO $pdo, string $submissionToken): ?array
          WHERE submission_token = :submission_token
          LIMIT 1'
     );
+
     $statement->execute([':submission_token' => $submissionToken]);
     $reply = $statement->fetch(PDO::FETCH_ASSOC);
 
@@ -181,6 +209,7 @@ function replySubmittedPayload(
     ?string $nextSubmissionToken = null
 ): array {
     $savedReply = replyForResponse($pdo, $replyId, $currentUserId);
+
     if ($savedReply === null) {
         throw new RuntimeException('Saved reply could not be loaded.');
     }
@@ -192,6 +221,7 @@ function replySubmittedPayload(
         'status' => $savedReply['publication_status'],
         'message' => 'Your reply was submitted successfully.',
     ];
+
     if ($nextSubmissionToken !== null) {
         $payload['next_submission_token'] = $nextSubmissionToken;
     }
@@ -199,7 +229,99 @@ function replySubmittedPayload(
     return $payload;
 }
 
+/*
+|--------------------------------------------------------------------------
+| Soft delete helper
+|--------------------------------------------------------------------------
+| Root reply deletion:
+|   Soft-deletes the root and all its nested sub-replies.
+|
+| Sub-reply deletion:
+|   Soft-deletes only the selected sub-reply.
+|
+| All records remain in the database.
+|--------------------------------------------------------------------------
+*/
+
+function softDeleteReply(PDO $pdo, int $replyId, bool $deleteDescendants = false): bool
+{
+    $replyIds = [$replyId];
+
+    /*
+     * If the selected reply is a root reply, find every descendant.
+     * This supports multiple levels of nested replies.
+     */
+    if ($deleteDescendants) {
+        $visited = [$replyId => true];
+        $queue = [$replyId];
+
+        $childrenStatement = $pdo->prepare(
+            'SELECT id
+             FROM answer_replies
+             WHERE parent_id = :parent_id
+               AND answer_id = (
+                   SELECT answer_id
+                   FROM answer_replies
+                   WHERE id = :reply_id
+                   LIMIT 1
+               )'
+        );
+
+        while ($queue !== []) {
+            $parentId = array_shift($queue);
+
+            $childrenStatement->execute([
+                ':parent_id' => $parentId,
+                ':reply_id' => $replyId,
+            ]);
+
+            $children = $childrenStatement->fetchAll(PDO::FETCH_COLUMN);
+
+            foreach ($children as $childId) {
+                $childId = (int)$childId;
+
+                if ($childId > 0 && !isset($visited[$childId])) {
+                    $visited[$childId] = true;
+                    $replyIds[] = $childId;
+                    $queue[] = $childId;
+                }
+            }
+        }
+    }
+
+    /*
+     * Build a safe parameterized UPDATE query.
+     * No DELETE query is executed.
+     */
+    $placeholders = [];
+    $parameters = [];
+
+    foreach ($replyIds as $index => $id) {
+        $placeholder = ':reply_id_' . $index;
+        $placeholders[] = $placeholder;
+        $parameters[$placeholder] = $id;
+    }
+
+    $sql = 'UPDATE answer_replies
+            SET deleted_at = COALESCE(deleted_at, NOW()),
+                publication_status = \'REJECTED\'
+            WHERE id IN (' . implode(', ', $placeholders) . ')
+              AND deleted_at IS NULL';
+
+    $statement = $pdo->prepare($sql);
+    $statement->execute($parameters);
+
+    return $statement->rowCount() > 0;
+}
+
+/*
+|--------------------------------------------------------------------------
+| Request handling
+|--------------------------------------------------------------------------
+*/
+
 $method = $_SERVER['REQUEST_METHOD'] ?? 'GET';
+
 $action = $method === 'POST'
     ? ($_POST['action'] ?? '')
     : ($_GET['action'] ?? '');
@@ -208,17 +330,26 @@ if (!is_string($action)) {
     replyJsonResponse(['ok' => false, 'error' => 'Invalid action.'], 400);
 }
 
+/*
+|--------------------------------------------------------------------------
+| GET: Load replies
+|--------------------------------------------------------------------------
+*/
+
 if ($method === 'GET' && $action === 'list') {
+
     $answerId = filter_var(
         $_GET['answer_id'] ?? null,
         FILTER_VALIDATE_INT,
         ['options' => ['min_range' => 1]]
     );
+
     $limit = filter_var(
         $_GET['limit'] ?? 50,
         FILTER_VALIDATE_INT,
         ['options' => ['min_range' => 1, 'max_range' => 100]]
     );
+
     $offset = filter_var(
         $_GET['offset'] ?? 0,
         FILTER_VALIDATE_INT,
@@ -230,10 +361,15 @@ if ($method === 'GET' && $action === 'list') {
     }
 
     try {
+
         if (!replyAnswerExists(db(), (int)$answerId)) {
             replyJsonResponse(['ok' => false, 'error' => 'Answer not found.'], 404);
         }
 
+        /*
+         * Only approved and non-deleted replies are returned.
+         * Root deletion also marks every descendant as deleted.
+         */
         $statement = db()->prepare(
             'SELECT
                 r.id,
@@ -253,17 +389,17 @@ if ($method === 'GET' && $action === 'list') {
              FROM answer_replies r
              LEFT JOIN users u ON u.user_id = r.user_id
              WHERE r.answer_id = :answer_id
-               AND (
-                    r.publication_status = \'APPROVED\'
-                    OR r.deleted_at IS NOT NULL
-               )
+               AND r.publication_status = \'APPROVED\'
+               AND r.deleted_at IS NULL
              ORDER BY r.created_at ASC, r.id ASC
              LIMIT :limit OFFSET :offset'
         );
+
         $statement->bindValue(':answer_id', (int)$answerId, PDO::PARAM_INT);
         $statement->bindValue(':limit', (int)$limit, PDO::PARAM_INT);
         $statement->bindValue(':offset', (int)$offset, PDO::PARAM_INT);
         $statement->execute();
+
         $replies = $statement->fetchAll(PDO::FETCH_ASSOC);
 
         $currentUserId = replyUserId();
@@ -276,18 +412,19 @@ if ($method === 'GET' && $action === 'list') {
                     && (int)$reply['user_id'] === $currentUserId
                 );
         }
+
         unset($reply);
 
         $countStatement = db()->prepare(
             'SELECT COUNT(*)
              FROM answer_replies
              WHERE answer_id = :answer_id
-               AND (
-                    publication_status = \'APPROVED\'
-                    OR deleted_at IS NOT NULL
-               )'
+               AND publication_status = \'APPROVED\'
+               AND deleted_at IS NULL'
         );
+
         $countStatement->execute([':answer_id' => (int)$answerId]);
+
         $availableCount = (int)$countStatement->fetchColumn();
 
         replyJsonResponse([
@@ -297,14 +434,23 @@ if ($method === 'GET' && $action === 'list') {
             'has_more' => ((int)$offset + count($replies)) < $availableCount,
             'next_offset' => (int)$offset + count($replies),
         ]);
+
     } catch (Throwable $ex) {
+
         error_log('Reply list failed: ' . $ex->getMessage());
+
         replyJsonResponse([
             'ok' => false,
             'error' => 'Unable to load replies.',
         ], 500);
     }
 }
+
+/*
+|--------------------------------------------------------------------------
+| Only POST is allowed for create, edit and delete
+|--------------------------------------------------------------------------
+*/
 
 if ($method !== 'POST') {
     replyJsonResponse(['ok' => false, 'error' => 'Method not allowed.'], 405);
@@ -313,6 +459,12 @@ if ($method !== 'POST') {
 if (!in_array($action, ['create', 'edit', 'delete'], true)) {
     replyJsonResponse(['ok' => false, 'error' => 'Invalid action.'], 400);
 }
+
+/*
+|--------------------------------------------------------------------------
+| CSRF validation
+|--------------------------------------------------------------------------
+*/
 
 if (!replyCsrfValid()) {
     replyJsonResponse([
@@ -336,11 +488,18 @@ if (
     replyJsonResponse(['ok' => false, 'error' => 'Sign in to manage replies.'], 401);
 }
 
+/*
+|--------------------------------------------------------------------------
+| Validate request IDs
+|--------------------------------------------------------------------------
+*/
+
 $answerId = filter_var(
     $_POST['answer_id'] ?? null,
     FILTER_VALIDATE_INT,
     ['options' => ['min_range' => 1]]
 );
+
 $replyId = filter_var(
     $_POST['reply_id'] ?? null,
     FILTER_VALIDATE_INT,
@@ -354,57 +513,102 @@ if (
     replyJsonResponse(['ok' => false, 'error' => 'Invalid reply details.'], 400);
 }
 
+/*
+|--------------------------------------------------------------------------
+| Main operations
+|--------------------------------------------------------------------------
+*/
+
 try {
+
+    /*
+    |--------------------------------------------------------------------------
+    | DELETE: Soft delete root reply or sub-reply
+    |--------------------------------------------------------------------------
+    */
+
     if ($action === 'delete') {
+
+        db()->beginTransaction();
+
         $statement = db()->prepare(
             'SELECT id, answer_id, user_id, parent_id, deleted_at
              FROM answer_replies
              WHERE id = :id
              FOR UPDATE'
         );
+
         $statement->execute([':id' => (int)$replyId]);
+
         $reply = $statement->fetch(PDO::FETCH_ASSOC);
 
         if (!$reply || $reply['deleted_at'] !== null) {
-            replyJsonResponse(['ok' => false, 'error' => 'Reply not found.'], 404);
+
+            db()->rollBack();
+
+            replyJsonResponse([
+                'ok' => false,
+                'error' => 'Reply not found.',
+            ], 404);
         }
 
         $ownsReply = $currentUserId !== null
             && (int)$reply['user_id'] === $currentUserId;
 
         if (!$ownsReply && !$isAdmin) {
+
+            db()->rollBack();
+
             replyJsonResponse([
                 'ok' => false,
                 'error' => 'You cannot delete this reply.',
             ], 403);
         }
 
-        db()->beginTransaction();
-        $deleteStatement = db()->prepare(
-            'UPDATE answer_replies
-             SET deleted_at = NOW(),
-                 publication_status = \'REJECTED\'
-             WHERE id = :id'
+        /*
+         * parent_id IS NULL means this is a root reply.
+         * Root: delete the complete thread.
+         * Sub-reply: delete only the selected sub-reply.
+         */
+        $isRootReply = $reply['parent_id'] === null;
+
+        $deleted = softDeleteReply(
+            db(),
+            (int)$replyId,
+            $isRootReply
         );
-        $deleteStatement->execute([':id' => (int)$replyId]);
+
+        if (!$deleted) {
+            db()->rollBack();
+
+            replyJsonResponse([
+                'ok' => false,
+                'error' => 'Unable to delete this reply.',
+            ], 500);
+        }
 
         db()->commit();
 
-        $updatedReply = replyForResponse(
-            db(),
-            (int)$replyId,
-            $currentUserId
-        );
-
         replyJsonResponse([
             'ok' => true,
-            'reply' => $updatedReply,
+            'reply_id' => (int)$replyId,
+            'answer_id' => (int)$reply['answer_id'],
+            'parent_id' => $reply['parent_id'] === null
+                ? null
+                : (int)$reply['parent_id'],
             'reply_count' => replyCount(db(), (int)$reply['answer_id']),
-            'message' => 'Reply deleted.',
+            'message' => 'Reply deleted successfully.',
         ]);
     }
 
+    /*
+    |--------------------------------------------------------------------------
+    | Check answer before create/edit
+    |--------------------------------------------------------------------------
+    */
+
     $answer = replyAnswerExists(db(), (int)$answerId);
+
     if (!$answer) {
         replyJsonResponse(['ok' => false, 'error' => 'Answer not found.'], 404);
     }
@@ -420,11 +624,18 @@ try {
         ], 422);
     }
 
+    /*
+    |--------------------------------------------------------------------------
+    | Validate parent reply
+    |--------------------------------------------------------------------------
+    */
+
     $parentIdInput = $_POST['parent_id'] ?? null;
     $parentId = null;
     $parentReplyText = '';
 
     if ($parentIdInput !== null && $parentIdInput !== '') {
+
         $parentId = filter_var(
             $parentIdInput,
             FILTER_VALIDATE_INT,
@@ -434,12 +645,22 @@ try {
         if ($parentId === false) {
             replyJsonResponse(['ok' => false, 'error' => 'Invalid parent reply.'], 400);
         }
+
         $parentId = (int)$parentId;
     }
 
+    /*
+    |--------------------------------------------------------------------------
+    | Validate submission token
+    |--------------------------------------------------------------------------
+    */
+
     $submissionToken = null;
+
     if ($action === 'create') {
+
         $submissionTokenInput = $_POST['submission_token'] ?? null;
+
         if (
             !is_string($submissionTokenInput)
             || preg_match('/^[a-f0-9]{64}$/i', $submissionTokenInput) !== 1
@@ -448,6 +669,7 @@ try {
                 'Reply submission rejected: invalid submission token; form=' .
                 ($parentId === null ? 'top_level' : 'nested')
             );
+
             replyJsonResponse([
                 'ok' => false,
                 'error' => 'This reply form has expired. Refresh and try again.',
@@ -455,8 +677,11 @@ try {
         }
 
         $submissionToken = strtolower($submissionTokenInput);
+
         $existingSubmission = replySubmissionByToken(db(), $submissionToken);
+
         if ($existingSubmission !== null) {
+
             if (
                 replySubmissionMatches(
                     $existingSubmission,
@@ -482,14 +707,23 @@ try {
         }
     }
 
+    /*
+    |--------------------------------------------------------------------------
+    | Edit existing reply
+    |--------------------------------------------------------------------------
+    */
+
     if ($action === 'edit') {
+
         $statement = db()->prepare(
-            'SELECT id, answer_id, user_id, deleted_at
+            'SELECT id, answer_id, user_id, parent_id, deleted_at
              FROM answer_replies
              WHERE id = :id
              FOR UPDATE'
         );
+
         $statement->execute([':id' => (int)$replyId]);
+
         $existingReply = $statement->fetch(PDO::FETCH_ASSOC);
 
         if (!$existingReply || $existingReply['deleted_at'] !== null) {
@@ -509,27 +743,35 @@ try {
         if ((int)$existingReply['answer_id'] !== (int)$answerId) {
             replyJsonResponse(['ok' => false, 'error' => 'Invalid reply details.'], 400);
         }
+
         if ($existingReply['parent_id'] !== null) {
+
             $parentContentStatement = db()->prepare(
                 'SELECT content
                  FROM answer_replies
                  WHERE id = :id AND answer_id = :answer_id
                  LIMIT 1'
             );
+
             $parentContentStatement->execute([
                 ':id' => (int)$existingReply['parent_id'],
                 ':answer_id' => (int)$answerId,
             ]);
+
             $parentReplyText = (string)$parentContentStatement->fetchColumn();
         }
+
     } elseif ($parentId !== null) {
+
         $parentStatement = db()->prepare(
             'SELECT id, answer_id, deleted_at, publication_status
              FROM answer_replies
              WHERE id = :id
              FOR UPDATE'
         );
+
         $parentStatement->execute([':id' => (int)$parentId]);
+
         $parent = $parentStatement->fetch(PDO::FETCH_ASSOC);
 
         if (
@@ -543,36 +785,55 @@ try {
                 'error' => 'The parent reply is unavailable.',
             ], 422);
         }
+
         $parentContentStatement = db()->prepare(
             'SELECT content
              FROM answer_replies
              WHERE id = :id AND answer_id = :answer_id
              LIMIT 1'
         );
+
         $parentContentStatement->execute([
             ':id' => (int)$parentId,
             ':answer_id' => (int)$answerId,
         ]);
+
         $parentReplyText = (string)$parentContentStatement->fetchColumn();
     }
+
+    /*
+    |--------------------------------------------------------------------------
+    | Prepare conversation context for AI validation
+    |--------------------------------------------------------------------------
+    */
 
     $contextQuery = 'SELECT LEFT(content, 2000)
                      FROM answer_replies
                      WHERE answer_id = :answer_id
                        AND publication_status = \'APPROVED\'
                        AND deleted_at IS NULL';
+
     $contextParameters = [':answer_id' => (int)$answerId];
+
     if ($action === 'edit') {
         $contextQuery .= ' AND id <> :reply_id';
         $contextParameters[':reply_id'] = (int)$replyId;
     }
+
     $contextQuery .= ' ORDER BY created_at DESC, id DESC LIMIT 8';
 
     $contextStatement = db()->prepare($contextQuery);
     $contextStatement->execute($contextParameters);
+
     $conversationContext = array_reverse(
         $contextStatement->fetchAll(PDO::FETCH_COLUMN)
     );
+
+    /*
+    |--------------------------------------------------------------------------
+    | AI reply validation
+    |--------------------------------------------------------------------------
+    */
 
     $replyValidation = validateCollegeReply(
         (int)$currentUserId,
@@ -604,9 +865,16 @@ try {
 
     $publicationStatus = 'APPROVED';
 
+    /*
+    |--------------------------------------------------------------------------
+    | Save reply
+    |--------------------------------------------------------------------------
+    */
+
     db()->beginTransaction();
 
     if ($action === 'create') {
+
         $duplicateStatement = db()->prepare(
             'SELECT id
              FROM answer_replies
@@ -618,6 +886,7 @@ try {
                AND created_at >= (NOW() - INTERVAL 10 SECOND)
              LIMIT 1'
         );
+
         $duplicateStatement->execute([
             ':answer_id' => (int)$answerId,
             ':user_id' => (int)$currentUserId,
@@ -626,7 +895,9 @@ try {
         ]);
 
         if ($duplicateStatement->fetch()) {
+
             db()->rollBack();
+
             replyJsonResponse([
                 'ok' => false,
                 'error' => 'This reply was already submitted.',
@@ -653,7 +924,9 @@ try {
                     :submission_token
                 )'
         );
+
         try {
+
             $insertStatement->execute([
                 ':answer_id' => (int)$answerId,
                 ':user_id' => (int)$currentUserId,
@@ -662,9 +935,12 @@ try {
                 ':publication_status' => $publicationStatus,
                 ':submission_token' => $submissionToken,
             ]);
+
         } catch (PDOException $ex) {
+
             $isDuplicateKey = (string)$ex->getCode() === '23000'
                 && (int)($ex->errorInfo[1] ?? 0) === 1062;
+
             if (!$isDuplicateKey) {
                 throw $ex;
             }
@@ -672,10 +948,12 @@ try {
             if (db()->inTransaction()) {
                 db()->rollBack();
             }
+
             $existingSubmission = replySubmissionByToken(
                 db(),
                 (string)$submissionToken
             );
+
             if (
                 $existingSubmission !== null
                 && replySubmissionMatches(
@@ -700,30 +978,41 @@ try {
                 'error' => 'This reply was already submitted.',
             ], 409);
         }
+
         $savedReplyId = (int)db()->lastInsertId();
+
         if ($savedReplyId < 1) {
             throw new RuntimeException('Reply insert did not return an ID.');
         }
 
     } else {
+
         $updateStatement = db()->prepare(
             'UPDATE answer_replies
              SET content = :content,
                  publication_status = :publication_status
              WHERE id = :id'
         );
+
         $updateStatement->execute([
             ':content' => $content,
             ':publication_status' => $publicationStatus,
             ':id' => (int)$replyId,
         ]);
-        $savedReplyId = (int)$replyId;
 
+        $savedReplyId = (int)$replyId;
     }
+
+    /*
+    |--------------------------------------------------------------------------
+    | Return successful response
+    |--------------------------------------------------------------------------
+    */
 
     $nextSubmissionToken = $action === 'create'
         ? bin2hex(random_bytes(32))
         : null;
+
     $savedPayload = replySubmittedPayload(
         db(),
         $savedReplyId,
@@ -731,19 +1020,26 @@ try {
         (int)$currentUserId,
         $nextSubmissionToken
     );
+
     db()->commit();
 
     replyJsonResponse($savedPayload);
+
 } catch (Throwable $ex) {
+
     try {
         if (db()->inTransaction()) {
             db()->rollBack();
         }
     } catch (Throwable $rollbackException) {
-        error_log('Reply transaction rollback failed: ' . $rollbackException->getMessage());
+        error_log(
+            'Reply transaction rollback failed: ' .
+            $rollbackException->getMessage()
+        );
     }
 
     error_log('Reply mutation failed: ' . $ex->getMessage());
+
     replyJsonResponse([
         'ok' => false,
         'error' => 'Your reply could not be saved. Please try again.',

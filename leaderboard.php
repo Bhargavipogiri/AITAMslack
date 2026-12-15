@@ -12,6 +12,23 @@ if (!function_exists('e')) {
 
 $students = [];
 $databaseError = '';
+$pageSize = 10;
+$rawSearchTerm = $_GET['search'] ?? '';
+$rawDepartmentFilter = $_GET['department'] ?? '';
+$searchTerm = is_string($rawSearchTerm) ? trim($rawSearchTerm) : '';
+$departmentFilter = is_string($rawDepartmentFilter) ? trim($rawDepartmentFilter) : '';
+$rawPage = $_GET['page'] ?? '1';
+$requestedPage = filter_var(
+    is_scalar($rawPage) ? $rawPage : '1',
+    FILTER_VALIDATE_INT,
+    ['options' => ['min_range' => 1]]
+);
+$page = $requestedPage === false ? 1 : $requestedPage;
+$totalStudents = 0;
+$totalPages = 1;
+$offset = 0;
+$departments = [];
+$topThree = [];
 
 try {
     /*
@@ -19,7 +36,7 @@ try {
      * Ten points are awarded for each APPROVED answer on an APPROVED question.
      * Students with zero approved answers remain on the leaderboard.
      */
-    $sql = "
+    $selectSql = "
         SELECT
             u.user_id AS id,
             u.full_name AS name,
@@ -30,6 +47,9 @@ try {
             COALESCE(q.questions_asked, 0) AS questions_asked,
             COALESCE(a.answers_given, 0) AS answers_given,
             (COALESCE(a.answers_given, 0) * 10) AS total_points
+    ";
+
+    $fromSql = "
         FROM users u
         LEFT JOIN (
             SELECT
@@ -50,16 +70,79 @@ try {
             WHERE a.publication_status = 'APPROVED'
             GROUP BY a.user_id
         ) a ON a.user_id = u.user_id
-        WHERE u.status = 'active'
-          AND u.role IN ('student', 'faculty', 'alumni', 'fresher')
-        ORDER BY
-            total_points DESC,
-            u.full_name ASC
     ";
 
-    $stmt = $conn->prepare($sql);
-    $stmt->execute();
+    $baseWhereSql = "
+        WHERE u.status = 'active'
+          AND u.role IN ('student', 'faculty', 'alumni', 'fresher')
+    ";
 
+    $filterConditions = [];
+    $filterParams = [];
+
+    if ($searchTerm !== '') {
+        $filterConditions[] = 'u.full_name LIKE :search';
+        $filterParams['search'] = '%' . $searchTerm . '%';
+    }
+
+    if ($departmentFilter !== '') {
+        $filterConditions[] = 'u.department = :department';
+        $filterParams['department'] = $departmentFilter;
+    }
+
+    $filteredWhereSql = $baseWhereSql;
+    if ($filterConditions !== []) {
+        $filteredWhereSql .= ' AND ' . implode(' AND ', $filterConditions);
+    }
+
+    $countStmt = $conn->prepare("
+        SELECT COUNT(*)
+        FROM users u
+        $filteredWhereSql
+    ");
+    $countStmt->execute($filterParams);
+    $totalStudents = (int)$countStmt->fetchColumn();
+    $totalPages = max(1, (int)ceil($totalStudents / $pageSize));
+    $page = min($page, $totalPages);
+    $offset = ($page - 1) * $pageSize;
+
+    $departmentStmt = $conn->query("
+        SELECT DISTINCT department
+        FROM users
+        WHERE status = 'active'
+          AND role IN ('student', 'faculty', 'alumni', 'fresher')
+          AND TRIM(department) <> ''
+        ORDER BY department
+    ");
+    $departments = $departmentStmt->fetchAll(PDO::FETCH_COLUMN);
+
+    $orderSql = "
+        ORDER BY total_points DESC, u.full_name ASC, u.user_id ASC
+    ";
+
+    $topStmt = $conn->prepare("
+        $selectSql
+        $fromSql
+        $baseWhereSql
+        $orderSql
+        LIMIT 3
+    ");
+    $topStmt->execute();
+    $topThree = $topStmt->fetchAll(PDO::FETCH_ASSOC);
+
+    $stmt = $conn->prepare("
+        $selectSql
+        $fromSql
+        $filteredWhereSql
+        $orderSql
+        LIMIT :limit OFFSET :offset
+    ");
+    foreach ($filterParams as $parameter => $value) {
+        $stmt->bindValue(':' . $parameter, $value, PDO::PARAM_STR);
+    }
+    $stmt->bindValue(':limit', $pageSize, PDO::PARAM_INT);
+    $stmt->bindValue(':offset', $offset, PDO::PARAM_INT);
+    $stmt->execute();
     $students = $stmt->fetchAll(PDO::FETCH_ASSOC);
 
 } catch (PDOException $ex) {
@@ -67,23 +150,15 @@ try {
     $databaseError = 'Unable to load leaderboard. Please try again later.';
 }
 
-/* Build dynamic department filter options from active members */
-$departments = [];
-
-foreach ($students as $studentRow) {
-    $dept = trim((string)($studentRow['department'] ?? ''));
-
-    if ($dept !== '' && !in_array($dept, $departments, true)) {
-        $departments[] = $dept;
-    }
+$firstRecord = $totalStudents === 0 ? 0 : $offset + 1;
+$lastRecord = min($offset + count($students), $totalStudents);
+$paginationParams = [];
+if ($searchTerm !== '') {
+    $paginationParams['search'] = $searchTerm;
 }
-
-sort($departments, SORT_NATURAL | SORT_FLAG_CASE);
-
-/* Top three students */
-$topThree = array_slice($students, 0, 3);
-
-$totalStudents = count($students);
+if ($departmentFilter !== '') {
+    $paginationParams['department'] = $departmentFilter;
+}
 
 /* Numeric ranking instead of medal emojis */
 function getRank(int $rank): string
@@ -409,7 +484,7 @@ function getRank(int $rank): string
 
         .leaderboard-toolbar {
             display: grid;
-            grid-template-columns: minmax(0, 1fr) minmax(190px, 240px) auto;
+            grid-template-columns: minmax(0, 1fr) minmax(190px, 240px) auto auto;
             gap: 12px;
             margin-bottom: 16px;
         }
@@ -440,8 +515,20 @@ function getRank(int $rank): string
             cursor: pointer;
         }
 
+        .leaderboard-submit:hover,
         .leaderboard-clear:hover {
             border-color: var(--color-blue-500, #4988c4);
+        }
+
+        .leaderboard-submit {
+            padding: 11px 16px;
+            border: 1px solid var(--lb-border);
+            border-radius: 9px;
+            background: var(--lb-soft);
+            color: var(--lb-text);
+            font: inherit;
+            font-weight: 700;
+            cursor: pointer;
         }
 
         .leaderboard-clear[hidden] {
@@ -544,11 +631,67 @@ function getRank(int $rank): string
             color: var(--lb-muted);
         }
 
+        .leaderboard-pagination {
+            display: flex;
+            flex-wrap: wrap;
+            align-items: center;
+            justify-content: center;
+            gap: 10px;
+            margin-top: 32px;
+            padding: 16px 0 8px;
+        }
+
+        .leaderboard-pagination a,
+        .leaderboard-pagination span {
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            min-width: 42px;
+            height: 42px;
+            padding: 0 12px;
+            border: 1px solid transparent;
+            border-radius: 10px;
+            background: transparent;
+            color: var(--lb-text);
+            text-decoration: none;
+            font-family: var(--font-family-base);
+            font-size: 16px;
+            font-weight: 500;
+            transition: background 0.18s ease, color 0.18s ease, border-color 0.18s ease;
+        }
+
+        .leaderboard-pagination a:hover:not(.disabled-page):not(.current-page) {
+            background: var(--lb-soft);
+            color: var(--color-blue-800, #1c4d8d);
+        }
+
+        .leaderboard-pagination .current-page {
+            background: rgba(73, 136, 196, 0.16);
+            color: var(--color-blue-800, #1c4d8d);
+            font-weight: 700;
+        }
+
+        .leaderboard-pagination a[aria-label] {
+            color: var(--lb-muted);
+        }
+
+        .leaderboard-pagination .disabled-page {
+            color: var(--lb-muted);
+            opacity: 0.35;
+            pointer-events: none;
+        }
+
+        html[data-theme="dark"] .leaderboard-pagination .current-page,
+        body[data-theme="dark"] .leaderboard-pagination .current-page {
+            background: rgba(189, 232, 245, 0.18);
+            color: var(--color-cyan-100, #bde8f5);
+        }
+
         /* RESPONSIVE */
 
         @media (max-width: 768px) {
             .leaderboard-toolbar {
-                grid-template-columns: 1fr 1fr;
+                grid-template-columns: minmax(0, 1fr) minmax(160px, 1fr);
             }
         }
 
@@ -671,22 +814,24 @@ function getRank(int $rank): string
 
     <!-- Search & Department Filter -->
 
-    <div class="leaderboard-toolbar" role="search">
+    <form class="leaderboard-toolbar" id="leaderboard-filters" method="get" action="leaderboard.php" role="search">
 
         <input
             type="search"
             id="leaderboard-search"
+            name="search"
+            value="<?= e($searchTerm) ?>"
             placeholder="Search member by name..."
             aria-label="Search member by name"
         >
 
-        <select id="leaderboard-department" aria-label="Filter by department">
+        <select id="leaderboard-department" name="department" aria-label="Filter by department">
 
             <option value="">All Departments</option>
 
             <?php foreach ($departments as $dept): ?>
 
-                <option value="<?= e($dept) ?>">
+                <option value="<?= e($dept) ?>" <?= $departmentFilter === $dept ? 'selected' : '' ?>>
                     <?= e($dept) ?>
                 </option>
 
@@ -694,19 +839,21 @@ function getRank(int $rank): string
 
         </select>
 
+        <button type="submit" class="leaderboard-submit">Search</button>
+
         <button
             type="button"
             class="leaderboard-clear"
             id="leaderboard-clear"
-            hidden
+            <?= $searchTerm === '' && $departmentFilter === '' ? 'hidden' : '' ?>
         >Clear</button>
 
-    </div>
+    </form>
 
 
     <p class="leaderboard-result-count" id="leaderboard-result-count">
 
-        Showing <?= e((string)$totalStudents) ?>
+        Showing <?= e((string)$firstRecord) ?>–<?= e((string)$lastRecord) ?> of <?= e((string)$totalStudents) ?>
 
         <?= $totalStudents === 1 ? 'member' : 'members' ?>
 
@@ -741,7 +888,7 @@ function getRank(int $rank): string
                     <?php foreach ($students as $index => $student): ?>
 
                         <?php
-                        $rank = $index + 1;
+                        $rank = $offset + $index + 1;
 
                         if ($rank === 1) {
                             $achievement = 'Top Contributor';
@@ -817,20 +964,14 @@ function getRank(int $rank): string
                     <?php endforeach; ?>
 
 
-                    <tr id="leaderboard-no-matches" hidden>
-
-                        <td colspan="8" class="empty-message">
-                            No matching members found. Try a different name or department.
-                        </td>
-
-                    </tr>
-
                 <?php else: ?>
 
                     <tr>
 
                         <td colspan="8" class="empty-message">
-                            No student records found.
+                            <?= $searchTerm !== '' || $departmentFilter !== ''
+                                ? 'No matching members found. Try a different name or department.'
+                                : 'No student records found.' ?>
                         </td>
 
                     </tr>
@@ -843,6 +984,33 @@ function getRank(int $rank): string
 
     </section>
 
+    <?php if ($totalStudents > 0): ?>
+        <nav class="leaderboard-pagination" aria-label="Leaderboard pages">
+            <?php if ($page > 1): ?>
+                <?php $previousUrl = '?' . http_build_query($paginationParams + ['page' => $page - 1]); ?>
+                <a href="<?= e($previousUrl) ?>" aria-label="Previous page">&lt;</a>
+            <?php else: ?>
+                <span class="disabled-page" aria-disabled="true" aria-label="Previous page">&lt;</span>
+            <?php endif; ?>
+
+            <?php for ($pageNumber = 1; $pageNumber <= $totalPages; $pageNumber++): ?>
+                <?php if ($pageNumber === $page): ?>
+                    <span class="current-page" aria-current="page"><?= e((string)$pageNumber) ?></span>
+                <?php else: ?>
+                    <?php $pageUrl = '?' . http_build_query($paginationParams + ['page' => $pageNumber]); ?>
+                    <a href="<?= e($pageUrl) ?>"><?= e((string)$pageNumber) ?></a>
+                <?php endif; ?>
+            <?php endfor; ?>
+
+            <?php if ($page < $totalPages): ?>
+                <?php $nextUrl = '?' . http_build_query($paginationParams + ['page' => $page + 1]); ?>
+                <a href="<?= e($nextUrl) ?>" aria-label="Next page">&gt;</a>
+            <?php else: ?>
+                <span class="disabled-page" aria-disabled="true" aria-label="Next page">&gt;</span>
+            <?php endif; ?>
+        </nav>
+    <?php endif; ?>
+
 </main>
 
 
@@ -851,68 +1019,15 @@ function getRank(int $rank): string
 
 <script>
 
+    const filterForm = document.getElementById('leaderboard-filters');
+
     const searchInput = document.getElementById('leaderboard-search');
 
     const deptSelect = document.getElementById('leaderboard-department');
 
     const clearBtn = document.getElementById('leaderboard-clear');
 
-    const resultCount = document.getElementById('leaderboard-result-count');
-
-    const rows = Array.from(
-        document.querySelectorAll('.leaderboard-row')
-    );
-
-    const noMatchesRow = document.getElementById('leaderboard-no-matches');
-
-
-    function filterLeaderboard() {
-
-        const query = searchInput.value.trim().toLowerCase();
-
-        const dept = deptSelect.value.trim().toLowerCase();
-
-        let visible = 0;
-
-
-        rows.forEach((row) => {
-
-            const matchesName =
-                query === '' ||
-                (row.dataset.name || '').includes(query);
-
-            const matchesDept =
-                dept === '' ||
-                (row.dataset.department || '') === dept;
-
-            const show = matchesName && matchesDept;
-
-            row.hidden = !show;
-
-            if (show) {
-                visible += 1;
-            }
-
-        });
-
-
-        if (noMatchesRow) {
-            noMatchesRow.hidden = visible > 0 || rows.length === 0;
-        }
-
-
-        resultCount.textContent =
-            `Showing ${visible} ${visible === 1 ? 'member' : 'members'}`;
-
-        clearBtn.hidden = query === '' && dept === '';
-
-    }
-
-
-    searchInput.addEventListener('input', filterLeaderboard);
-
-    deptSelect.addEventListener('change', filterLeaderboard);
-
+    deptSelect.addEventListener('change', () => filterForm.requestSubmit());
 
     clearBtn.addEventListener('click', () => {
 
@@ -920,9 +1035,7 @@ function getRank(int $rank): string
 
         deptSelect.value = '';
 
-        filterLeaderboard();
-
-        searchInput.focus();
+        filterForm.requestSubmit();
 
     });
 
