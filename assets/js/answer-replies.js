@@ -615,10 +615,22 @@
 
         requestReplies(formData).then(function (payload) {
             const state = getState(answerItem.dataset.answerId);
+            const idsToRemove = new Set([String(replyId)]);
+            const replyNode = answerItem.querySelector(
+                '[data-reply-id="' + replyId + '"]'
+            );
 
-            if (payload.reply) {
-                state.replies.set(String(payload.reply.id), payload.reply);
+            if (replyNode) {
+                replyNode.querySelectorAll('[data-reply-id]').forEach(
+                    function (childNode) {
+                        idsToRemove.add(String(childNode.dataset.replyId));
+                    }
+                );
             }
+
+            idsToRemove.forEach(function (id) {
+                state.replies.delete(id);
+            });
 
             setReplyCount(answerItem, payload.reply_count);
             renderReplies(answerItem);

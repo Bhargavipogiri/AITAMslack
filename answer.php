@@ -99,6 +99,24 @@ $buildPageUrl = static function (int $targetPage) use (
 
 $answerValidationNotice = $_SESSION['flash']['answer_validation'] ?? null;
 unset($_SESSION['flash']['answer_validation']);
+$answerSubmissionDraft = $_SESSION['flash']['answer_submission_draft'] ?? null;
+unset($_SESSION['flash']['answer_submission_draft']);
+$answerRejectionReason = $_SESSION['flash']['answer_rejection_reason'] ?? null;
+unset($_SESSION['flash']['answer_rejection_reason']);
+$answerDraftQuestionId = is_array($answerSubmissionDraft)
+    ? filter_var(
+        $answerSubmissionDraft['question_id'] ?? null,
+        FILTER_VALIDATE_INT,
+        ['options' => ['min_range' => 1]]
+    )
+    : false;
+$answerDraftText = $answerDraftQuestionId === $selectedQuestionId
+    && is_string($answerSubmissionDraft['answer_text'] ?? null)
+    ? $answerSubmissionDraft['answer_text']
+    : '';
+$answerRejectionReason = is_string($answerRejectionReason)
+    ? substr($answerRejectionReason, 0, 600)
+    : '';
 
 $currentUserId = filter_var(
     $_SESSION['user_id'] ?? null,
@@ -134,6 +152,11 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
     $answerInput = $_POST['answer_text'] ?? '';
     $answerText = is_string($answerInput) ? trim($answerInput) : '';
+    $submissionTokenInput = $_POST['submission_token'] ?? null;
+    $submissionToken = is_string($submissionTokenInput)
+        && preg_match('/^[a-f0-9]{64}$/i', $submissionTokenInput) === 1
+        ? strtolower($submissionTokenInput)
+        : null;
 
     $redirectPageExtra = $pageNumber > 1 ? ['page' => $pageNumber] : [];
 
@@ -163,6 +186,31 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         ));
         exit();
     }
+
+    $question = [];
+    $redirectAfterSuccessfulAnswer = static function (
+        string $category,
+        string $reason = 'Your answer was saved successfully.'
+    ) use (
+        $buildAnswerUrl,
+        $questionId,
+        $searchQuery,
+        $selectedCategory,
+        $redirectPageExtra
+    ): void {
+        $_SESSION['flash']['answer_validation'] = [
+            'result' => 'ACCEPT',
+            'reason' => $reason,
+            'category' => $category,
+        ];
+        header('Location: ' . $buildAnswerUrl(
+            (int)$questionId,
+            $searchQuery,
+            $selectedCategory,
+            array_merge($redirectPageExtra, ['success' => 'approved'])
+        ));
+        exit();
+    };
 
     try {
 
@@ -198,6 +246,48 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             exit();
         }
 
+        if ($submissionToken === null) {
+            header('Location: ' . $buildAnswerUrl(
+                (int)$questionId,
+                $searchQuery,
+                $selectedCategory,
+                array_merge($redirectPageExtra, ['error' => 'invalid'])
+            ));
+            exit();
+        }
+
+        $existingSubmissionStmt = $conn->prepare(
+            'SELECT id, question_id, user_id, answer_text, publication_status
+             FROM answers
+             WHERE submission_token = :submission_token
+             LIMIT 1'
+        );
+        $existingSubmissionStmt->execute([
+            ':submission_token' => $submissionToken,
+        ]);
+        $existingSubmission = $existingSubmissionStmt->fetch(PDO::FETCH_ASSOC);
+        if ($existingSubmission) {
+            if (
+                (int)$existingSubmission['question_id'] === (int)$questionId &&
+                (int)$existingSubmission['user_id'] === (int)$currentUserId &&
+                (string)$existingSubmission['answer_text'] === $answerText &&
+                $existingSubmission['publication_status'] === 'APPROVED'
+            ) {
+                $redirectAfterSuccessfulAnswer(
+                    (string)($question['category'] ?? 'Unknown'),
+                    'Your answer was already saved.'
+                );
+            }
+
+            header('Location: ' . $buildAnswerUrl(
+                (int)$questionId,
+                $searchQuery,
+                $selectedCategory,
+                array_merge($redirectPageExtra, ['error' => 'invalid'])
+            ));
+            exit();
+        }
+
         /*
          * Validate submission token.
          */
@@ -205,7 +295,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         if (!consumeModerationSubmissionToken(
             'answer',
             $questionId,
-            $_POST['submission_token'] ?? null
+            $submissionToken
         )) {
             header('Location: ' . $buildAnswerUrl(
                 (int)$questionId,
@@ -250,7 +340,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             : [];
 
 
-        /* GROK VALIDATES THE QUESTION AND ANSWER AGAINST ITS CATEGORY KNOWLEDGE BASE */
+        /* AI validates the answer against the question and its category knowledge. */
         $moderation = groqRateLimitAllowed((int)$currentUserId, 'answer')
             ? moderateAnswer(
                 (string)$question['question_title'],
@@ -265,26 +355,64 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $moderation,
             (string)($question['category'] ?? '')
         );
+        if (!in_array(
+            $answerDecision['result'] ?? null,
+            ['ACCEPT', 'REJECT', 'API_ERROR'],
+            true
+        )) {
+            $answerDecision = [
+                'result' => 'API_ERROR',
+                'api_status' => 'invalid_model_response',
+                'explanation' => collegeValidationUnavailableMessage(
+                    'invalid_model_response'
+                ),
+            ];
+        }
 
-        if (($answerDecision['result'] ?? '') === 'UNAVAILABLE') {
+        if (($answerDecision['result'] ?? '') === 'API_ERROR') {
             error_log(
                 'Answer validation unavailable: ' .
-                ($moderation['api_status'] ?? 'invalid_model_response')
+                ($answerDecision['api_status'] ??
+                    $moderation['api_status'] ?? 'invalid_model_response')
             );
+            $_SESSION['flash']['answer_submission_draft'] = [
+                'question_id' => (int)$questionId,
+                'answer_text' => $answerText,
+            ];
             header('Location: ' . $buildAnswerUrl(
                 (int)$questionId,
                 $searchQuery,
                 $selectedCategory,
-                array_merge($redirectPageExtra, ['error' => 'validation'])
+                array_merge($redirectPageExtra, [
+                    'error' => 'validation',
+                    'validation_status' => (string)($answerDecision['api_status'] ??
+                        $moderation['api_status'] ?? 'request_failed'),
+                ])
             ));
             exit();
         }
 
-        $isAiRejected = ($answerDecision['result'] ?? '') === 'REJECT';
-        $publicationStatus = $isAiRejected ? 'PENDING' : 'APPROVED';
+        if (($answerDecision['result'] ?? '') === 'REJECT') {
+            $_SESSION['flash']['answer_submission_draft'] = [
+                'question_id' => (int)$questionId,
+                'answer_text' => $answerText,
+            ];
+            $_SESSION['flash']['answer_rejection_reason'] =
+                (string)($answerDecision['explanation'] ??
+                    'The answer was not relevant or sufficiently supported.');
+            header('Location: ' . $buildAnswerUrl(
+                (int)$questionId,
+                $searchQuery,
+                $selectedCategory,
+                array_merge($redirectPageExtra, ['error' => 'rejected'])
+            ));
+            exit();
+        }
+
+        $publicationStatus = 'APPROVED';
         $validation = collegeValidationResult(
             'answer',
-            $isAiRejected ? 'REVIEW_REQUIRED' : 'RELEVANT',
+            'RELEVANT',
             (string)($question['category'] ?? 'Unknown'),
             'groq_knowledge_base',
             $moderation['model'] ?? null
@@ -348,6 +476,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     question_id,
                     user_id,
                     answer_text,
+                    submission_token,
                     publication_status,
                     created_at
                 )
@@ -356,6 +485,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     :question_id,
                     :user_id,
                     :answer_text,
+                    :submission_token,
                     :publication_status,
                     NOW()
                 )";
@@ -366,6 +496,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             'question_id' => $questionId,
             'user_id' => $currentUserId,
             'answer_text' => $answerText,
+            'submission_token' => $submissionToken,
             'publication_status' => $publicationStatus,
         ]);
 
@@ -373,6 +504,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
         if ($answerId < 1) {
             throw new RuntimeException('Answer insert did not complete.');
+        }
+        if ($stmt->rowCount() !== 1) {
+            throw new RuntimeException('Answer insert did not affect exactly one row.');
         }
 
         /*
@@ -417,28 +551,48 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         synchronizeUserPoints($conn, (int)$currentUserId);
 
         $conn->commit();
-        $_SESSION['flash']['answer_validation'] = [
-            'result' => $answerDecision['result'],
-            'reason' => $answerDecision['explanation'],
-            'category' => $validation['category'],
-        ];
-
-        header('Location: ' . $buildAnswerUrl(
-            (int)$questionId,
-            $searchQuery,
-            $selectedCategory,
-            array_merge(
-                $redirectPageExtra,
-                ['success' => $isAiRejected ? 'review' : 'approved']
-            )
-        ));
-
-        exit();
+        $redirectAfterSuccessfulAnswer(
+            (string)$validation['category'],
+            (string)$answerDecision['explanation']
+        );
 
     } catch (Throwable $ex) {
 
         if ($conn->inTransaction()) {
             $conn->rollBack();
+        }
+
+        if ($submissionToken !== null) {
+            try {
+                $savedSubmissionStmt = $conn->prepare(
+                    'SELECT question_id, user_id, answer_text, publication_status
+                     FROM answers
+                     WHERE submission_token = :submission_token
+                     LIMIT 1'
+                );
+                $savedSubmissionStmt->execute([
+                    ':submission_token' => $submissionToken,
+                ]);
+                $savedSubmission = $savedSubmissionStmt->fetch(PDO::FETCH_ASSOC);
+                if (
+                    $savedSubmission &&
+                    (int)$savedSubmission['question_id'] === (int)$questionId &&
+                    (int)$savedSubmission['user_id'] === (int)$currentUserId &&
+                    (string)$savedSubmission['answer_text'] === $answerText &&
+                    $savedSubmission['publication_status'] === 'APPROVED'
+                ) {
+                    $redirectAfterSuccessfulAnswer(
+                        (string)($question['category'] ?? 'Unknown'),
+                        'Your answer was already saved.'
+                    );
+                }
+            } catch (PDOException $lookupException) {
+                error_log(
+                    'Answer retry lookup failed: ' .
+                    get_class($lookupException) . ' (' .
+                    $lookupException->getCode() . ')'
+                );
+            }
         }
 
         $technicalMessage = $ex->getMessage();
@@ -460,6 +614,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             substr($technicalMessage, 0, 1000)
         );
 
+        $_SESSION['flash']['answer_submission_draft'] = [
+            'question_id' => (int)$questionId,
+            'answer_text' => $answerText,
+        ];
         header('Location: ' . $buildAnswerUrl(
             (int)$questionId,
             $searchQuery,
@@ -548,17 +706,19 @@ try {
 
     $questions = $stmt->fetchAll(PDO::FETCH_ASSOC);
 
-    $replyTableCheck = $conn->prepare(
-        'SELECT COUNT(*)
-         FROM sqlite_master
-         WHERE type = :table_type
-           AND name = :table_name'
-    );
-    $replyTableCheck->execute([
-        'table_type' => 'table',
-        'table_name' => 'answer_replies',
-    ]);
-    $answerRepliesAvailable = (int)$replyTableCheck->fetchColumn() > 0;
+    try {
+        $replyTableCheckSql = $conn->getAttribute(PDO::ATTR_DRIVER_NAME) === 'sqlite'
+            ? "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = :table_name"
+            : 'SELECT COUNT(*)
+               FROM information_schema.tables
+               WHERE table_schema = DATABASE()
+                 AND table_name = :table_name';
+        $replyTableCheck = $conn->prepare($replyTableCheckSql);
+        $replyTableCheck->execute(['table_name' => 'answer_replies']);
+        $answerRepliesAvailable = (int)$replyTableCheck->fetchColumn() > 0;
+    } catch (PDOException $replyTableError) {
+        error_log('Answer reply table check failed: ' . $replyTableError->getMessage());
+    }
     $replyCountSelect = $answerRepliesAvailable
         ? "(
                 SELECT COUNT(*)
@@ -1510,7 +1670,16 @@ body[data-theme="dark"] .page-btn.active {
 
             } elseif ($_GET['error'] === 'validation') {
 
-                echo 'AI validation is temporarily unavailable. Your answer was not submitted; please try again.';
+                $validationStatus = (string)($_GET['validation_status'] ?? 'request_failed');
+                echo e(collegeValidationUnavailableMessage($validationStatus)) .
+                    ' Your answer was not submitted.';
+
+            } elseif ($_GET['error'] === 'rejected') {
+
+                echo 'Your answer was not saved. ' .
+                    e($answerRejectionReason !== ''
+                        ? $answerRejectionReason
+                        : 'Please revise it to be relevant and factually supported.');
 
             } elseif ($_GET['error'] === 'duplicate') {
 
@@ -1802,7 +1971,6 @@ body[data-theme="dark"] .page-btn.active {
                                     >
                                         Loading replies...
                                         </div>
-                                    <?php endif; ?>
 
                                     <div
                                         class="reply-list"
@@ -1860,6 +2028,7 @@ body[data-theme="dark"] .page-btn.active {
                                         </p>
                                     <?php endif; ?>
                                 </div>
+                                <?php endif; ?>
 
                             </div>
 
@@ -1925,11 +2094,18 @@ body[data-theme="dark"] .page-btn.active {
                             maxlength="10000"
                             placeholder="Type your answer here..."
                             required
-                        ></textarea>
+                        ><?= e($answerDraftText) ?></textarea>
 
-                        <button type="submit">
+                        <button type="submit" data-answer-submit>
                             Submit Answer
                         </button>
+                        <p
+                            class="answer-meta"
+                            data-answer-validation-status
+                            role="status"
+                            aria-live="polite"
+                            hidden
+                        >Validating your answer...</p>
 
                     </form>
 
@@ -2098,6 +2274,28 @@ body[data-theme="dark"] .page-btn.active {
 <?php include __DIR__ . '/footer.php'; ?>
 
 <script>
+    document.querySelectorAll('form.answer-form').forEach((form) => {
+        form.addEventListener('submit', (event) => {
+            if (form.dataset.submitting === 'true') {
+                event.preventDefault();
+                return;
+            }
+
+            form.dataset.submitting = 'true';
+            const submitButton = form.querySelector('[data-answer-submit]');
+            const validationStatus = form.querySelector(
+                '[data-answer-validation-status]'
+            );
+            if (submitButton) {
+                submitButton.disabled = true;
+                submitButton.textContent = 'Validating and submitting...';
+            }
+            if (validationStatus) {
+                validationStatus.hidden = false;
+            }
+        });
+    });
+
     const questionSearch = document.getElementById('question-search');
     const questionCategory = document.getElementById('question-category');
     const clearFeedFilters = document.getElementById('clear-feed-filters');
@@ -2196,186 +2394,6 @@ body[data-theme="dark"] .page-btn.active {
 </script>
 
 <script src="./assets/js/answer-replies.js" defer></script>
-<script>
-(function () {
-    'use strict';
-
-    const deletedReplyIds = new Map();
-    const pendingDeletes = new Set();
-
-    function findAnswerItem(element) {
-        return element.closest('.answer-item[data-answer-id]');
-    }
-
-    function setFeedback(answerItem, message, type) {
-        const feedback = answerItem.querySelector('[data-reply-feedback]');
-
-        if (!feedback) {
-            return;
-        }
-
-        feedback.textContent = message;
-        feedback.className = 'reply-feedback is-' + type;
-    }
-
-    function setReplyCount(answerItem, count) {
-        const countElement = answerItem.querySelector('[data-reply-count]');
-
-        if (countElement) {
-            countElement.textContent = String(count);
-        }
-    }
-
-    function getDeletedIds(answerId) {
-        if (!deletedReplyIds.has(answerId)) {
-            deletedReplyIds.set(answerId, new Set());
-        }
-
-        return deletedReplyIds.get(answerId);
-    }
-
-    function removeDeletedNodes(answerItem) {
-        const deletedIds = getDeletedIds(answerItem.dataset.answerId);
-        const replyList = answerItem.querySelector('[data-reply-list]');
-
-        if (!replyList) {
-            return;
-        }
-
-        replyList.querySelectorAll('[data-reply-id]').forEach(function (node) {
-            if (deletedIds.has(node.dataset.replyId)) {
-                node.remove();
-            }
-        });
-    }
-
-    function observeDeletedReplies(answerItem) {
-        const replyList = answerItem.querySelector('[data-reply-list]');
-
-        if (!replyList) {
-            return;
-        }
-
-        const observer = new MutationObserver(function () {
-            removeDeletedNodes(answerItem);
-        });
-
-        observer.observe(replyList, {
-            childList: true,
-            subtree: true,
-        });
-    }
-
-    document.querySelectorAll('.answer-item[data-answer-id]').forEach(
-        observeDeletedReplies
-    );
-
-    document.addEventListener('click', function (event) {
-        const deleteButton = event.target.closest(
-            '[data-reply-action="delete"][data-reply-id]'
-        );
-
-        if (!deleteButton) {
-            return;
-        }
-
-        const answerItem = findAnswerItem(deleteButton);
-
-        if (!answerItem) {
-            return;
-        }
-
-        event.preventDefault();
-        event.stopImmediatePropagation();
-
-        const answerId = answerItem.dataset.answerId;
-        const replyId = deleteButton.dataset.replyId;
-        const requestKey = answerId + ':' + replyId;
-
-        if (pendingDeletes.has(requestKey)) {
-            return;
-        }
-
-        if (!window.confirm('Delete this reply?')) {
-            return;
-        }
-
-        const replyNode = answerItem.querySelector(
-            '[data-reply-id="' + replyId + '"]'
-        );
-
-        if (!replyNode) {
-            return;
-        }
-
-        const csrfInput = answerItem.querySelector(
-            '[data-reply-form] input[name="csrf_token"]'
-        );
-
-        if (!csrfInput) {
-            setFeedback(answerItem, 'Unable to delete this reply.', 'error');
-            return;
-        }
-
-        const formData = new FormData();
-        formData.set('action', 'delete');
-        formData.set('answer_id', answerId);
-        formData.set('reply_id', replyId);
-        formData.set('csrf_token', csrfInput.value);
-
-        pendingDeletes.add(requestKey);
-        deleteButton.disabled = true;
-        deleteButton.setAttribute('aria-busy', 'true');
-        setFeedback(answerItem, 'Deleting reply...');
-
-        fetch('./answer-replies.php', {
-            method: 'POST',
-            headers: {
-                Accept: 'application/json',
-            },
-            body: formData,
-            credentials: 'same-origin',
-        }).then(function (response) {
-            return response.json().catch(function () {
-                throw new Error('The server returned an invalid response.');
-            }).then(function (payload) {
-                if (!response.ok || !payload.ok) {
-                    throw new Error(
-                        payload.error || 'Unable to delete this reply.'
-                    );
-                }
-
-                return payload;
-            });
-        }).then(function (payload) {
-            if (
-                String(payload.reply_id) !== String(replyId)
-                || !Number.isFinite(Number(payload.reply_count))
-            ) {
-                throw new Error('The server did not confirm the deletion.');
-            }
-
-            const deletedIds = getDeletedIds(answerId);
-            deletedIds.add(replyId);
-            replyNode.querySelectorAll('[data-reply-id]').forEach(
-                function (childNode) {
-                    deletedIds.add(childNode.dataset.replyId);
-                }
-            );
-
-            replyNode.remove();
-            setReplyCount(answerItem, Number(payload.reply_count));
-            setFeedback(answerItem, payload.message, 'success');
-        }).catch(function (error) {
-            setFeedback(answerItem, error.message, 'error');
-        }).finally(function () {
-            pendingDeletes.delete(requestKey);
-            deleteButton.disabled = false;
-            deleteButton.removeAttribute('aria-busy');
-        });
-    }, true);
-})();
-</script>
 
 </body>
 </html>

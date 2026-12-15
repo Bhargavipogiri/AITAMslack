@@ -21,15 +21,14 @@ function collegeValidationTopic(string $category): ?string
 
 function collegeValidationModel(): string
 {
-    $model = getenv('XAI_MODEL');
+    $model = groqModerationModel();
 
     if (
-        !is_string($model) ||
         trim($model) === '' ||
         strlen(trim($model)) > 100 ||
-        !preg_match('/^[A-Za-z0-9._-]+$/', trim($model))
+        !preg_match('/^[A-Za-z0-9._-]+(?:\/[A-Za-z0-9._-]+)*$/', trim($model))
     ) {
-        return 'grok-4.7';
+        return '';
     }
 
     return trim($model);
@@ -50,6 +49,7 @@ function collegeValidationResult(
         'UNSUPPORTED',
         'NEEDS_CLARIFICATION',
         'REVIEW_REQUIRED',
+        'API_ERROR',
     ];
 
     if (!in_array($result, $allowedResults, true)) {
@@ -66,6 +66,7 @@ function collegeValidationResult(
         'POTENTIALLY_INCORRECT' => 'One or more claims may conflict with approved college information.',
         'UNSUPPORTED' => 'Approved college information does not sufficiently support this submission.',
         'NEEDS_CLARIFICATION' => 'The submission is too unclear to validate.',
+        'API_ERROR' => 'AI validation could not be completed. Please try again.',
         default => 'Validation could not be completed; moderator review is required.',
     };
 
@@ -150,8 +151,8 @@ function collegeAnswerValidationDecision(
 ): array {
     if (empty($moderation['ok'])) {
         return [
-            'result' => 'REVIEW_REQUIRED',
-            'explanation' => 'AI validation could not be completed. The answer was retained for review.',
+            'result' => 'API_ERROR',
+            'explanation' => 'AI validation could not be completed. Please try again.',
         ];
     }
 
@@ -159,8 +160,8 @@ function collegeAnswerValidationDecision(
 
     if (!is_array($moderationResult)) {
         return [
-            'result' => 'REVIEW_REQUIRED',
-            'explanation' => 'AI validation returned an incomplete result. The answer was retained for review.',
+            'result' => 'API_ERROR',
+            'explanation' => 'AI validation returned an incomplete result. Please try again.',
         ];
     }
 
@@ -224,18 +225,22 @@ function collegeAnswerKnowledgeBaseDecision(
     string $questionCategory
 ): array {
     if (empty($moderation['ok'])) {
+        $apiStatus = (string)($moderation['api_status'] ?? 'request_failed');
         return [
-            'result' => 'UNAVAILABLE',
-            'explanation' => 'AI validation is temporarily unavailable. Please try again later.',
+            'result' => 'API_ERROR',
+            'api_status' => $apiStatus,
+            'explanation' => collegeValidationUnavailableMessage($apiStatus),
         ];
     }
 
     $moderationResult = $moderation['moderation'] ?? null;
     $expectedCategory = collegeKnowledgeBaseCategory($questionCategory);
     if (!is_array($moderationResult) || $expectedCategory === null) {
+        $apiStatus = 'invalid_model_response';
         return [
-            'result' => 'UNAVAILABLE',
-            'explanation' => 'AI validation returned an invalid response. Please try again later.',
+            'result' => 'API_ERROR',
+            'api_status' => $apiStatus,
+            'explanation' => collegeValidationUnavailableMessage($apiStatus),
         ];
     }
 
@@ -253,15 +258,12 @@ function collegeAnswerKnowledgeBaseDecision(
         ($moderationResult['decision'] ?? null) === 'APPROVED' &&
         ($moderationResult['validation_decision'] ?? null) === 'ACCEPT' &&
         $returnedCategory === $expectedCategory &&
-        ($moderationResult['is_question_relevant'] ?? null) === true &&
         ($moderationResult['is_answer_relevant'] ?? null) === true &&
         ($moderationResult['factually_supported'] ?? null) === true &&
         ($moderationResult['is_meaningful'] ?? null) === true &&
         ($moderationResult['is_complete'] ?? null) === true &&
         ($moderationResult['is_spam'] ?? null) === false &&
-        is_array($moderationResult['source_urls'] ?? null) &&
-        $moderationResult['source_urls'] !== [] &&
-        (float)($moderationResult['confidence'] ?? 0) >= 0.70;
+        is_array($moderationResult['source_urls'] ?? null);
 
     return [
         'result' => $accepted ? 'ACCEPT' : 'REJECT',
@@ -304,19 +306,19 @@ function collegeValidationRateLimitAllowed(int $userId, string $contentType): bo
 
     $key = $contentType . ':' . $userId;
     $now = time();
-    $attempts = $_SESSION['xai_validation_attempts'][$key] ?? [];
+    $attempts = $_SESSION['groq_validation_attempts'][$key] ?? [];
     $attempts = array_values(array_filter(
         is_array($attempts) ? $attempts : [],
         static fn($timestamp) => is_int($timestamp) && $timestamp > $now - 60
     ));
 
     if (count($attempts) >= 5) {
-        $_SESSION['xai_validation_attempts'][$key] = $attempts;
+        $_SESSION['groq_validation_attempts'][$key] = $attempts;
         return false;
     }
 
     $attempts[] = $now;
-    $_SESSION['xai_validation_attempts'][$key] = $attempts;
+    $_SESSION['groq_validation_attempts'][$key] = $attempts;
 
     return true;
 }
@@ -377,7 +379,7 @@ function collegeReplyValidationClassification(mixed $response): array
         strlen(trim($response['reason'])) > 600
     ) {
         return [
-            'result' => 'UNAVAILABLE',
+            'result' => 'API_ERROR',
             'api_status' => 'invalid_model_response',
             'reason' => 'Reply validation could not be completed. Please try again.',
         ];
@@ -424,12 +426,12 @@ function validateCollegeReply(
     }
 
     if ($apiRequest === null) {
-        if (groqEnvValue('GROQ_API_KEY') === null) {
+        if (groqConfiguredApiKeys() === []) {
             collegeValidationLogFailure('missing_groq_api_key');
             return [
-                'result' => 'UNAVAILABLE',
-                'api_status' => 'missing_groq_api_key',
-                'reason' => 'Reply validation is temporarily unavailable. Please try again.',
+                'result' => 'API_ERROR',
+                'api_status' => 'missing_api_key',
+                'reason' => collegeValidationUnavailableMessage('missing_api_key'),
             ];
         }
     }
@@ -437,9 +439,9 @@ function validateCollegeReply(
     if (!collegeValidationRateLimitAllowed($userId, 'reply')) {
         collegeValidationLogFailure('rate_limited');
         return [
-            'result' => 'UNAVAILABLE',
+            'result' => 'API_ERROR',
             'api_status' => 'rate_limited',
-            'reason' => 'Reply validation is temporarily unavailable. Please try again.',
+            'reason' => collegeValidationUnavailableMessage('rate_limited'),
         ];
     }
 
@@ -468,22 +470,22 @@ function validateCollegeReply(
         'SUGGESTION, POLITE_DISAGREEMENT, ADDITIONAL_INFORMATION, UNRELATED, SPAM, ABUSIVE, ' .
         'or MALICIOUS), is_spam (boolean), is_abusive (boolean), is_malicious (boolean), ' .
         'and reason (string).';
-    $response = groqChat($systemPrompt, $input, 500, $apiRequest);
+    $response = groqChat($systemPrompt, $input, 300, $apiRequest);
 
     if (empty($response['ok'])) {
         $apiStatus = (string)($response['api_status'] ?? 'request_failed');
         collegeValidationLogFailure('groq_' . $apiStatus);
         return [
-            'result' => 'UNAVAILABLE',
+            'result' => 'API_ERROR',
             'api_status' => $apiStatus,
-            'reason' => 'Reply validation is temporarily unavailable. Please try again.',
+            'reason' => collegeValidationUnavailableMessage($apiStatus),
         ];
     }
 
     $result = collegeReplyValidationClassification(
         $response['moderation'] ?? null
     );
-    if ($result['result'] === 'UNAVAILABLE') {
+    if ($result['result'] === 'API_ERROR') {
         collegeValidationLogFailure('groq_invalid_model_response');
     }
 
@@ -506,7 +508,8 @@ function collegeValidationLogFailure(string $status, string $detail = ''): void
 function collegeValidationHttpFailureStatus(int $httpStatus): string
 {
     return match ($httpStatus) {
-        401, 403 => 'invalid_api_key',
+        401 => 'invalid_api_key',
+        403 => 'permission_denied',
         429 => 'rate_limited',
         default => $httpStatus >= 500
             ? 'provider_unavailable'
@@ -516,129 +519,54 @@ function collegeValidationHttpFailureStatus(int $httpStatus): string
 
 function collegeValidationApiRequest(array $payload): array
 {
-    $apiKey = getenv('XAI_API_KEY');
-
-    if (!is_string($apiKey) || trim($apiKey) === '') {
-        collegeValidationLogFailure('missing_api_key');
-        return ['ok' => false, 'api_status' => 'missing_api_key'];
+    $model = trim((string)($payload['model'] ?? ''));
+    $availability = groqModelIsAvailable($model);
+    if (empty($availability['available'])) {
+        return [
+            'ok' => false,
+            'api_status' => (string)($availability['api_status'] ?? 'model_check_failed'),
+        ];
     }
 
-    if (!function_exists('curl_init')) {
-        collegeValidationLogFailure('curl_unavailable');
-        return ['ok' => false, 'api_status' => 'curl_unavailable'];
+    $input = $payload['input'] ?? [];
+    if (!is_array($input)) {
+        return ['ok' => false, 'api_status' => 'invalid_request'];
     }
 
-    try {
-        $requestBody = json_encode(
-            $payload,
-            JSON_UNESCAPED_SLASHES |
-                JSON_INVALID_UTF8_SUBSTITUTE |
-                JSON_THROW_ON_ERROR
-        );
-    } catch (JsonException) {
-        collegeValidationLogFailure('request_encoding_failed');
-        return ['ok' => false, 'api_status' => 'request_encoding_failed'];
-    }
+    $request = [
+        'model' => $model,
+        'messages' => $input,
+        'response_format' => ['type' => 'json_object'],
+        'max_completion_tokens' => max(
+            1,
+            min(500, (int)($payload['max_output_tokens'] ?? 200))
+        ),
+        'n' => 1,
+        'stream' => false,
+        'temperature' => 0,
+    ];
 
-    $handle = curl_init('https://api.x.ai/v1/responses');
-
-    if ($handle === false) {
-        collegeValidationLogFailure('request_initialization_failed');
-        return ['ok' => false, 'api_status' => 'request_initialization_failed'];
-    }
-
-    curl_setopt_array($handle, [
-        CURLOPT_RETURNTRANSFER => true,
-        CURLOPT_POST => true,
-        CURLOPT_POSTFIELDS => $requestBody,
-        CURLOPT_HTTPHEADER => [
-            'Authorization: Bearer ' . trim($apiKey),
-            'Content-Type: application/json',
-        ],
-        CURLOPT_CONNECTTIMEOUT => 8,
-        CURLOPT_TIMEOUT => 25,
-        CURLOPT_FOLLOWLOCATION => false,
-        CURLOPT_SSL_VERIFYPEER => true,
-        CURLOPT_SSL_VERIFYHOST => 2,
-        CURLOPT_PROTOCOLS => CURLPROTO_HTTPS,
-        CURLOPT_MAXFILESIZE => 65536,
-    ]);
-
-    $responseBody = curl_exec($handle);
-    $httpStatus = (int)curl_getinfo($handle, CURLINFO_HTTP_CODE);
-    $curlError = curl_errno($handle);
-    $curlErrorMessage = curl_error($handle);
-    curl_close($handle);
-
-    if (!is_string($responseBody)) {
-        $apiStatus = $curlError === CURLE_OPERATION_TIMEDOUT
-            ? 'request_timeout'
-            : 'network_error';
-        collegeValidationLogFailure(
-            $apiStatus,
-            'curl_errno=' . $curlError . '; ' . $curlErrorMessage
-        );
-
-        return ['ok' => false, 'api_status' => $apiStatus];
-    }
-
-    if ($httpStatus < 200 || $httpStatus >= 300) {
-        $apiStatus = collegeValidationHttpFailureStatus($httpStatus);
-        collegeValidationLogFailure(
-            $apiStatus,
-            'http_status=' . $httpStatus
-        );
-
-        return ['ok' => false, 'api_status' => $apiStatus];
-    }
-
-    $response = json_decode($responseBody, true);
-
-    if (!is_array($response)) {
-        collegeValidationLogFailure(
-            'invalid_provider_json',
-            'json_error=' . json_last_error_msg()
-        );
-
-        return ['ok' => false, 'api_status' => 'invalid_provider_json'];
-    }
-
-    return ['ok' => true, 'data' => $response];
+    return groqApiRequest('POST', 'chat/completions', $request);
 }
 
 function collegeValidationResponseText(array $response): ?string
 {
-    if (($response['status'] ?? null) !== 'completed') {
+    $content = $response['choices'][0]['message']['content'] ?? null;
+    if (is_string($content)) {
+        return $content;
+    }
+    if (!is_array($content)) {
         return null;
     }
 
-    $output = $response['output'] ?? [];
-    if (!is_array($output)) {
-        return null;
-    }
-
-    foreach ($output as $item) {
-        if (!is_array($item) || ($item['type'] ?? null) !== 'message') {
-            continue;
-        }
-
-        $contentItems = $item['content'] ?? [];
-        if (!is_array($contentItems)) {
-            continue;
-        }
-
-        foreach ($contentItems as $content) {
-            if (
-                is_array($content) &&
-                ($content['type'] ?? null) === 'output_text' &&
-                is_string($content['text'] ?? null)
-            ) {
-                return $content['text'];
-            }
+    $textParts = [];
+    foreach ($content as $part) {
+        if (is_array($part) && is_string($part['text'] ?? null)) {
+            $textParts[] = $part['text'];
         }
     }
 
-    return null;
+    return $textParts === [] ? null : implode('', $textParts);
 }
 
 function collegeValidationPrompt(string $contentType): string
@@ -681,7 +609,7 @@ function collegeValidationClassification(
     ) {
         return collegeValidationResult(
             $contentType,
-            'REVIEW_REQUIRED',
+            'API_ERROR',
             $expectedTopic,
             'invalid_model_response',
             $model
@@ -761,7 +689,7 @@ function validateCollegeContent(
     if (!collegeValidationRateLimitAllowed($userId, $contentType)) {
         return collegeValidationResult(
             $contentType,
-            'REVIEW_REQUIRED',
+            'API_ERROR',
             $topic,
             'rate_limited',
             $model
@@ -793,7 +721,7 @@ function validateCollegeContent(
     } catch (JsonException) {
         return collegeValidationResult(
             $contentType,
-            'REVIEW_REQUIRED',
+            'API_ERROR',
             $topic,
             'request_encoding_failed',
             $model
@@ -852,7 +780,7 @@ function validateCollegeContent(
     if (empty($response['ok'])) {
         return collegeValidationResult(
             $contentType,
-            'REVIEW_REQUIRED',
+            'API_ERROR',
             $topic,
             (string)($response['api_status'] ?? 'request_failed'),
             $model

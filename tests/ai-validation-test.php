@@ -3,8 +3,23 @@ declare(strict_types=1);
 
 require_once __DIR__ . '/../includes/ai_validation.php';
 require_once __DIR__ . '/../includes/ai_helpers.php';
+require_once __DIR__ . '/../includes/user-points.php';
+
+if (!is_string(getenv('GROQ_MODEL')) || trim((string)getenv('GROQ_MODEL')) === '') {
+    putenv('GROQ_MODEL=grok-test-model');
+}
 
 $checks = 0;
+$originalGroqEnvironment = [];
+foreach ([
+    'GROQ_API_KEY',
+    'GROQ_TIMEOUT_SECONDS',
+    'GROQ_CONNECT_TIMEOUT_SECONDS',
+] as $name) {
+    $originalGroqEnvironment[$name] = getenv($name);
+    putenv($name . '=');
+}
+
 if (session_status() !== PHP_SESSION_ACTIVE) {
     session_start();
 }
@@ -16,6 +31,42 @@ $expect = static function (bool $condition, string $message) use (&$checks): voi
 
     $checks++;
 };
+
+$pointsPdo = new PDO('sqlite::memory:');
+$pointsPdo->setAttribute(PDO::ATTR_ERRMODE, PDO::ERRMODE_EXCEPTION);
+$pointsPdo->exec('CREATE TABLE users (user_id INTEGER PRIMARY KEY, points INTEGER NOT NULL)');
+$pointsPdo->exec(
+    'CREATE TABLE questions (id INTEGER PRIMARY KEY, publication_status TEXT NOT NULL)'
+);
+$pointsPdo->exec(
+    'CREATE TABLE answers (
+        id INTEGER PRIMARY KEY,
+        question_id INTEGER NOT NULL,
+        user_id INTEGER NOT NULL,
+        publication_status TEXT NOT NULL
+    )'
+);
+$pointsPdo->exec("INSERT INTO users (user_id, points) VALUES (41, 0)");
+$pointsPdo->exec(
+    "INSERT INTO questions (id, publication_status) VALUES
+        (1, 'APPROVED'),
+        (2, 'REJECTED')"
+);
+$pointsPdo->exec(
+    "INSERT INTO answers (question_id, user_id, publication_status) VALUES
+        (1, 41, 'APPROVED'),
+        (2, 41, 'APPROVED'),
+        (1, 41, 'REJECTED')"
+);
+synchronizeUserPoints($pointsPdo, 41);
+$pointsStatement = $pointsPdo->prepare(
+    'SELECT points FROM users WHERE user_id = :user_id'
+);
+$pointsStatement->execute([':user_id' => 41]);
+$expect(
+    (int)$pointsStatement->fetchColumn() === 10,
+    'User-point synchronization must work with user_id on SQLite and count only approved answers.'
+);
 
 foreach (collegeValidationTopics() as $topic) {
     $expect(collegeValidationTopic($topic) === $topic, 'Allowed topic was not retained.');
@@ -81,13 +132,31 @@ $expect(
         max(array_map('strlen', $chunks)) <= 80,
     'Knowledge chunks exceeded the configured maximum length.'
 );
+foreach ([
+    'Admissions' => 'B.Tech EAPCET counselling admission',
+    'Academics' => 'departments examinations syllabus CSE',
+    'Placements' => 'placement training aptitude resume',
+    'Campus Life' => 'student events facilities participation',
+] as $category => $query) {
+    $fileEvidence = retrieveCollegeKnowledgeFileEvidence($category, $query);
+    $expect(
+        !empty($fileEvidence['ok']) &&
+            count($fileEvidence['evidence'] ?? []) > 0 &&
+            count($fileEvidence['evidence'] ?? []) <= 5,
+        "The {$category} knowledge file did not return relevant bounded chunks."
+    );
+}
 $expect(
     collegeValidationHttpFailureStatus(401) === 'invalid_api_key',
-    'Invalid xAI API credentials were not mapped to a safe status.'
+    'Invalid Groq API credentials were not mapped to a safe status.'
+);
+$expect(
+    collegeValidationHttpFailureStatus(403) === 'permission_denied',
+    'Insufficient Groq permissions were not mapped to a safe status.'
 );
 $expect(
     collegeValidationHttpFailureStatus(429) === 'rate_limited',
-    'xAI rate limits were not mapped to a safe status.'
+    'Groq rate limits were not mapped to a safe status.'
 );
 $expect(
     collegeValidationHttpFailureStatus(503) === 'provider_unavailable',
@@ -172,7 +241,7 @@ $expect(
         $questionFallbackModeration,
         'Admissions'
     ),
-    'A matching, approved Groq category was not accepted as an xAI outage fallback.'
+    'A matching, approved Groq category was not accepted as a provider outage fallback.'
 );
 $expect(
     !collegeQuestionCanUseRelevanceFallback(
@@ -398,7 +467,11 @@ $invalidKnowledgeQuestion = validateKnowledgeBaseModerationResponse(
 );
 $expect(
     empty($invalidKnowledgeQuestion['ok']) &&
-        ($invalidKnowledgeQuestion['api_status'] ?? '') === 'invalid_model_response',
+        ($invalidKnowledgeQuestion['api_status'] ?? '') === 'invalid_model_response' &&
+        collegeQuestionKnowledgeBaseDecision(
+            $invalidKnowledgeQuestion,
+            'Placements'
+        )['result'] === 'API_ERROR',
     'An invalid AI category was not failed closed.'
 );
 
@@ -406,7 +479,6 @@ $knowledgeAnswerResponse = [
     'content_type' => 'answer',
     'decision' => 'ACCEPT',
     'category' => 'PLACEMENTS',
-    'question_relevant' => true,
     'answer_relevant' => true,
     'factually_supported' => true,
     'is_meaningful' => true,
@@ -463,9 +535,122 @@ $expect(
         collegeAnswerKnowledgeBaseDecision(
             $answerWithoutCitation,
             'Placements'
-        )['result'] === 'REJECT',
-    'An answer without a supporting official source was accepted.'
+        )['result'] === 'ACCEPT',
+    'A relevant answer without a required citation was rejected.'
 );
+
+$acceptedAnswerExamples = [
+    [
+        'Admissions',
+        'Students should follow the official admission procedure and eligibility requirements.',
+    ],
+    [
+        'Admissions',
+        'Please check the official AITAM website for admission details.',
+    ],
+    [
+        'Admissions',
+        'Admissions information is available through the college official website.',
+    ],
+    [
+        'Academics',
+        'The official AITAM website is https://www.adityatekkali.edu.in/.',
+    ],
+    [
+        'Academics',
+        'Please visit https://www.adityatekkali.edu.in/ for official college information.',
+    ],
+    [
+        'Academics',
+        'Students can contact the respective department for academic information.',
+    ],
+    [
+        'Academics',
+        'The CSE department provides information about its faculty and academic activities.',
+    ],
+    [
+        'Placements',
+        'Students can improve aptitude, technical skills, communication and interview skills to prepare for placements.',
+    ],
+    [
+        'Placements',
+        'Please contact the Training and Placement Cell for current placement information.',
+    ],
+    [
+        'Campus Life',
+        'Students can participate in college events by following official announcements.',
+    ],
+    [
+        'Campus Life',
+        'Please contact the college administration for information about campus facilities.',
+    ],
+];
+foreach ($acceptedAnswerExamples as [$category, $example]) {
+    $exampleResponse = array_merge(
+        $knowledgeAnswerResponse,
+        [
+            'category' => collegeKnowledgeBaseCategory($category),
+            'source_urls' => [],
+            'reason' => 'This relevant answer appropriately addresses the question.',
+        ]
+    );
+    $validatedExample = validateKnowledgeBaseModerationResponse(
+        $exampleResponse,
+        'answer',
+        $category
+    );
+    $expect(
+        !empty($validatedExample['ok']) &&
+            collegeAnswerKnowledgeBaseDecision(
+                $validatedExample,
+                $category
+            )['result'] === 'ACCEPT',
+        'A relevant concise or general answer was rejected: ' . $example
+    );
+}
+
+$unrelatedKnowledgeAnswer = validateKnowledgeBaseModerationResponse(
+    array_merge(
+        $knowledgeAnswerResponse,
+        [
+            'decision' => 'REJECT',
+            'answer_relevant' => false,
+            'reason' => 'This does not answer the question.',
+            'source_urls' => [],
+        ]
+    ),
+    'answer',
+    'Placements'
+);
+$expect(
+    collegeAnswerKnowledgeBaseDecision(
+        $unrelatedKnowledgeAnswer,
+        'Placements'
+    )['result'] === 'REJECT',
+    'An unrelated answer was accepted without a source URL.'
+);
+
+$spamKnowledgeAnswer = validateKnowledgeBaseModerationResponse(
+    array_merge(
+        $knowledgeAnswerResponse,
+        [
+            'decision' => 'REJECT',
+            'is_spam' => true,
+            'reason' => 'This is an advertisement.',
+            'source_urls' => [],
+        ]
+    ),
+    'answer',
+    'Placements'
+);
+$expect(
+    collegeAnswerKnowledgeBaseDecision(
+        $spamKnowledgeAnswer,
+        'Placements'
+    )['result'] === 'REJECT',
+    'A spam answer was accepted without a source URL.'
+);
+
 $unsupportedKnowledgeAnswer = validateKnowledgeBaseModerationResponse(
     array_merge(
         $knowledgeAnswerResponse,
@@ -485,6 +670,25 @@ $expect(
         'Placements'
     )['result'] === 'REJECT',
     'An unsupported college-specific answer was not rejected.'
+);
+$inconsistentUnsupportedAnswer = validateKnowledgeBaseModerationResponse(
+    array_merge(
+        $knowledgeAnswerResponse,
+        [
+            'factually_supported' => false,
+            'reason' => 'The specific college fact is not verified.',
+            'source_urls' => [],
+        ]
+    ),
+    'answer',
+    'Placements'
+);
+$expect(
+    collegeAnswerKnowledgeBaseDecision(
+        $inconsistentUnsupportedAnswer,
+        'Placements'
+    )['result'] === 'REJECT',
+    'An unsupported factual claim was accepted when the model decision was inconsistent.'
 );
 $invalidKnowledgeAnswer = validateKnowledgeBaseModerationResponse(
     array_diff_key($knowledgeAnswerResponse, ['factually_supported' => true]),
@@ -508,7 +712,7 @@ $expect(
         collegeAnswerKnowledgeBaseDecision(
             groqModerationFailure('answer', 'invalid_model_response'),
             'Placements'
-        )['result'] === 'UNAVAILABLE',
+        )['result'] === 'API_ERROR',
     'Malformed Grok output or an API failure was not failed closed.'
 );
 $mismatchedKnowledgeAnswer = validateKnowledgeBaseModerationResponse(
@@ -543,10 +747,17 @@ $expect(
 );
 $acceptedReplyExamples = [
     ['Thank you for your information.', 'ACKNOWLEDGEMENT'],
+    ['Thanks for explaining.', 'ACKNOWLEDGEMENT'],
     ['Are you sure?', 'CONFIRMATION_REQUEST'],
     ['Can you explain this?', 'CLARIFICATION_REQUEST'],
     ['Is this information correct?', 'CONFIRMATION_REQUEST'],
     ['Where can I find the official details?', 'FOLLOW_UP_QUESTION'],
+    ['Could you provide an official source?', 'FOLLOW_UP_QUESTION'],
+    ['I agree.', 'ACKNOWLEDGEMENT'],
+    ['I disagree. Could you explain why?', 'POLITE_DISAGREEMENT'],
+    ['Okay, understood.', 'ACKNOWLEDGEMENT'],
+    ['Can you give an example?', 'FOLLOW_UP_QUESTION'],
+    ['Can you explain this in more detail?', 'CLARIFICATION_REQUEST'],
     ['I have another doubt about placements.', 'FOLLOW_UP_QUESTION'],
     ['Thank you for the answer.', 'ACKNOWLEDGEMENT'],
     ['Can you please explain?', 'CLARIFICATION_REQUEST'],
@@ -604,7 +815,9 @@ foreach ($acceptedReplyExamples as $index => [$replyText, $replyType]) {
     $expect(
         ($capturedRequest['model'] ?? null) === groqModerationModel() &&
             ($capturedRequest['response_format']['type'] ?? null) === 'json_object' &&
-            ($capturedRequest['max_completion_tokens'] ?? null) === 500 &&
+            ($capturedRequest['max_completion_tokens'] ?? null) === 300 &&
+                ($capturedRequest['n'] ?? null) === 1 &&
+                !array_key_exists('search_parameters', $capturedRequest) &&
             is_array($requestInput) &&
             ($requestInput['original_question']['title'] ?? null) ===
                 'Who is the HOD of AI and ML?' &&
@@ -616,7 +829,7 @@ foreach ($acceptedReplyExamples as $index => [$replyText, $replyType]) {
             ($requestInput['conversation_context'][0] ?? null) ===
                 'Another student asked for confirmation.' &&
             !array_key_exists('retrieved_official_evidence', $requestInput),
-        'Grok did not receive conversation context or the reply relied on knowledge-base evidence.'
+        'The validation request lost conversation context or its knowledge-base evidence.'
     );
 }
 
@@ -733,11 +946,11 @@ $expect(
         'is_malicious' => false,
         'reason' => 'A polite acknowledgement is relevant.',
         'unexpected' => 'extra',
-    ])['result'] === 'UNAVAILABLE',
+    ])['result'] === 'API_ERROR',
     'Unexpected reply-validation output was not failed closed.'
 );
 $expect(
-    collegeReplyValidationClassification(['decision' => 'ACCEPT'])['result'] === 'UNAVAILABLE',
+    collegeReplyValidationClassification(['decision' => 'ACCEPT'])['result'] === 'API_ERROR',
     'Malformed reply-validation output was not failed closed.'
 );
 $invalidGroqJson = groqChat(
@@ -803,7 +1016,7 @@ $extraOutput = collegeValidationClassification(
     'grok-4.7'
 );
 $expect(
-    $extraOutput['result'] === 'REVIEW_REQUIRED',
+    $extraOutput['result'] === 'API_ERROR',
     'Unexpected model output fields were accepted.'
 );
 
@@ -972,8 +1185,8 @@ $failedGroqAnswerDecision = collegeAnswerValidationDecision(
     groqModerationFailure('answer', 'request_timeout')
 );
 $expect(
-    $failedGroqAnswerDecision['result'] === 'REVIEW_REQUIRED',
-    'A Groq timeout was not routed to review.'
+    $failedGroqAnswerDecision['result'] === 'API_ERROR',
+    'A Groq timeout was not separated from content rejection.'
 );
 $expect(
     collegeAnswerIsIrrelevant($answerText, $lowRelevanceModeration),
@@ -998,14 +1211,14 @@ $expect(
         ['result' => 'REVIEW_REQUIRED', 'api_status' => 'ok'],
         $answerModeration
     ),
-    'A safe, relevant Groq result could not resolve an uncertain xAI result.'
+    'A safe, relevant Groq result could not resolve an uncertain validation result.'
 );
 $expect(
     collegeAnswerIsIrrelevant(
         ['result' => 'IRRELEVANT'],
         $answerModeration
     ),
-    'An xAI-classified irrelevant answer was not rejected.'
+    'An AI-classified irrelevant answer was not rejected.'
 );
 $expect(
     collegeAnswerIsIrrelevant(
@@ -1046,7 +1259,16 @@ $pdo = new PDO('sqlite::memory:');
 if (session_status() !== PHP_SESSION_ACTIVE) {
     session_start();
 }
-putenv('XAI_API_KEY=');
+$localOnlyEvidence = retrieveCollegeKnowledgeEvidence(
+    $pdo,
+    'Academics',
+    'CSE departments examination'
+);
+$expect(
+    !empty($localOnlyEvidence['ok']) &&
+        count($localOnlyEvidence['evidence'] ?? []) > 0,
+    'The local TXT knowledge base was not used when no source index exists.'
+);
 
 $withoutFacts = validateCollegeContent(
     $pdo,
@@ -1058,16 +1280,16 @@ $withoutFacts = validateCollegeContent(
     'Question details'
 );
 $expect(
-    $withoutFacts['result'] === 'REVIEW_REQUIRED' &&
+    $withoutFacts['result'] === 'API_ERROR' &&
         $withoutFacts['api_status'] === 'missing_api_key',
-    'An answer with a missing xAI key did not report validator unavailability.'
+    'An answer with a missing Groq key did not report validator unavailability.'
 );
 
 $missingKey = collegeValidationApiRequest(['model' => 'grok-4.7']);
 $expect(
     empty($missingKey['ok']) &&
         ($missingKey['api_status'] ?? '') === 'missing_api_key',
-    'Missing xAI key did not fail safely before making a request.'
+    'Missing Groq key did not fail safely before making a request.'
 );
 $failedReplyValidation = validateCollegeReply(
     21,
@@ -1084,7 +1306,7 @@ $failedReplyValidation = validateCollegeReply(
     ]
 );
 $expect(
-    $failedReplyValidation['result'] === 'UNAVAILABLE' &&
+    $failedReplyValidation['result'] === 'API_ERROR' &&
         $failedReplyValidation['api_status'] === 'rate_limited',
     'A Groq provider failure did not fail closed.'
 );
@@ -1127,5 +1349,330 @@ $expect(
     !collegeValidationRateLimitAllowed(321, 'question'),
     'The sixth request within a minute passed the rate limit.'
 );
+
+putenv('GROQ_API_KEY=groq-test-auth-failure-1,groq-test-auth-failure-2');
+$retrySlots = [];
+$authFailover = groqClientRequest(
+    'POST',
+    'chat/completions',
+    ['model' => 'grok-test-model'],
+    static function (
+        string $method,
+        string $url,
+        array $headers,
+        ?string $body,
+        int $timeout,
+        int $connectTimeout,
+        int $slot
+    ) use (&$retrySlots): array {
+        $retrySlots[] = $slot;
+        return count($retrySlots) === 1
+            ? ['http_status' => 401, 'body' => '{}']
+            : ['http_status' => 200, 'body' => '{"choices":[]}'];
+    }
+);
+$expect(
+    !empty($authFailover['ok']) &&
+        count($retrySlots) === 2 &&
+        $retrySlots[0] !== $retrySlots[1] &&
+        $authFailover['key_slot'] === $retrySlots[1] &&
+        ($authFailover['attempt_count'] ?? null) === 2 &&
+        ($authFailover['failover_attempted'] ?? false),
+    'Authentication failure did not disable one key and fail over once.'
+);
+
+putenv('GROQ_API_KEY=groq-test-rotation-1,groq-test-rotation-2');
+$rotationKeys = groqConfiguredApiKeys();
+$rotationFingerprint = hash(
+    'sha256',
+    implode('|', array_column($rotationKeys, 'fingerprint'))
+);
+$_SESSION['groq_key_rotation'][$rotationFingerprint] = 0;
+$rotationSlots = [];
+for ($attempt = 0; $attempt < 2; $attempt++) {
+    groqClientRequest(
+        'POST',
+        'chat/completions',
+        ['model' => 'grok-test-model'],
+        static function (
+            string $method,
+            string $url,
+            array $headers,
+            ?string $body,
+            int $timeout,
+            int $connectTimeout,
+            int $slot
+        ) use (&$rotationSlots): array {
+            $rotationSlots[] = $slot;
+            return ['http_status' => 200, 'body' => '{"choices":[]}'];
+        }
+    );
+}
+$expect(
+    $rotationSlots === [1, 2],
+    'Configured keys did not rotate between requests.'
+);
+
+putenv('GROQ_API_KEY=groq-test-rate-limit-1,groq-test-rate-limit-2');
+$rateLimitAttempts = 0;
+$rateLimitFailover = groqClientRequest(
+    'POST',
+    'chat/completions',
+    ['model' => 'grok-test-model'],
+    static function (
+        string $method,
+        string $url,
+        array $headers,
+        ?string $body,
+        int $timeout,
+        int $connectTimeout,
+        int $slot
+    ) use (&$rateLimitAttempts): array {
+        $rateLimitAttempts++;
+        return $rateLimitAttempts === 1
+            ? ['http_status' => 429, 'body' => '{}']
+            : ['http_status' => 200, 'body' => '{"choices":[]}'];
+    }
+);
+$expect(
+    !empty($rateLimitFailover['ok']) &&
+        $rateLimitAttempts === 2,
+    'A rate-limited key did not fail over to another configured key.'
+);
+
+putenv(
+    'GROQ_API_KEY=groq-test-shared-limit-1,groq-test-shared-limit-2,' .
+        'groq-test-shared-limit-3,groq-test-shared-limit-4'
+);
+$sharedRateLimitAttempts = 0;
+$sharedRateLimit = groqClientRequest(
+    'POST',
+    'chat/completions',
+    ['model' => 'grok-test-model'],
+    static function (
+        string $method,
+        string $url,
+        array $headers,
+        ?string $body,
+        int $timeout,
+        int $connectTimeout,
+        int $slot
+    ) use (&$sharedRateLimitAttempts): array {
+        $sharedRateLimitAttempts++;
+        return ['http_status' => 429, 'body' => '{}'];
+    }
+);
+$expect(
+    empty($sharedRateLimit['ok']) &&
+        ($sharedRateLimit['api_status'] ?? null) === 'rate_limited' &&
+        $sharedRateLimitAttempts === 2,
+    'A shared rate limit triggered unnecessary key retries.'
+);
+
+$retryAfterAttempts = 0;
+$retryAfterResult = groqClientRequest(
+    'POST',
+    'chat/completions',
+    ['model' => 'grok-test-model'],
+    static function (
+        string $method,
+        string $url,
+        array $headers,
+        ?string $body,
+        int $timeout,
+        int $connectTimeout,
+        int $slot
+    ) use (&$retryAfterAttempts): array {
+        $retryAfterAttempts++;
+        return [
+            'http_status' => 429,
+            'body' => '{}',
+            'retry_after' => '30',
+        ];
+    }
+);
+$expect(
+    empty($retryAfterResult['ok']) &&
+        ($retryAfterResult['api_status'] ?? null) === 'rate_limited' &&
+        ($retryAfterResult['retry_after_seconds'] ?? null) === 30 &&
+        $retryAfterAttempts === 1,
+    'A positive Retry-After header did not prevent an immediate key retry.'
+);
+
+putenv('GROQ_API_KEY=groq-test-network-failure-1,groq-test-network-failure-2');
+$networkAttempts = 0;
+$networkFailover = groqClientRequest(
+    'POST',
+    'chat/completions',
+    ['model' => 'grok-test-model'],
+    static function (
+        string $method,
+        string $url,
+        array $headers,
+        ?string $body,
+        int $timeout,
+        int $connectTimeout,
+        int $slot
+    ) use (&$networkAttempts): array {
+        $networkAttempts++;
+        return $networkAttempts === 1
+            ? ['http_status' => 0, 'body' => null, 'curl_errno' => 28]
+            : ['http_status' => 200, 'body' => '{"choices":[]}'];
+    }
+);
+$expect(
+    !empty($networkFailover['ok']) &&
+        $networkAttempts === 2,
+    'A connection failure did not fail over to another configured key.'
+);
+
+putenv(
+    'GROQ_API_KEY=groq-test-server-failure-1,groq-test-server-failure-2,' .
+        'groq-test-server-failure-3,groq-test-server-failure-4'
+);
+$unavailableAttempts = 0;
+$allUnavailable = groqClientRequest(
+    'POST',
+    'chat/completions',
+    ['model' => 'grok-test-model'],
+    static function (
+        string $method,
+        string $url,
+        array $headers,
+        ?string $body,
+        int $timeout,
+        int $connectTimeout,
+        int $slot
+    ) use (&$unavailableAttempts): array {
+        $unavailableAttempts++;
+        return ['http_status' => 503, 'body' => '{}'];
+    }
+);
+$expect(
+    empty($allUnavailable['ok']) &&
+        ($allUnavailable['api_status'] ?? null) === 'provider_unavailable' &&
+        $unavailableAttempts === 4,
+    'Groq failover did not stop after trying each configured key once.'
+);
+
+putenv('GROQ_API_KEY=groq-test-duplicate,groq-test-duplicate');
+$expect(
+    count(groqConfiguredApiKeys()) === 1,
+    'Duplicate comma-separated Groq keys were unnecessarily retried.'
+);
+putenv('GROQ_API_KEY=groq-test-redaction');
+$providerErrorDetails = groqClientProviderErrorDetails(
+    '{"error":{"code":"invalid_api_key","message":"Rejected groq-test-redaction"}}',
+    groqConfiguredApiKeys()
+);
+$expect(
+    ($providerErrorDetails['code'] ?? null) === 'invalid_api_key' &&
+        !str_contains((string)($providerErrorDetails['message'] ?? ''), 'groq-test-redaction') &&
+        str_contains((string)($providerErrorDetails['message'] ?? ''), '[REDACTED]'),
+    'Provider diagnostic text did not redact configured credentials.'
+);
+putenv('GROQ_API_KEY=, groq-test-one , ,groq-test-two,');
+$parsedKeys = groqConfiguredApiKeys();
+$expect(
+    count($parsedKeys) === 2 &&
+        $parsedKeys[0]['slot'] === 1 &&
+        $parsedKeys[1]['slot'] === 2,
+    'Comma-separated keys were not trimmed and compacted into slots.'
+);
+putenv('GROQ_API_KEY=groq-test-duplicate');
+$requestContract = null;
+$contractResponse = groqClientRequest(
+    'POST',
+    'chat/completions',
+    [
+        'model' => 'openai/gpt-oss-120b',
+        'messages' => [['role' => 'user', 'content' => 'Test']],
+    ],
+    static function (
+        string $method,
+        string $url,
+        array $headers,
+        ?string $body,
+        int $timeout,
+        int $connectTimeout,
+        int $slot
+    ) use (&$requestContract): array {
+        $requestContract = [
+            'method' => $method,
+            'url' => $url,
+            'headers' => $headers,
+            'body' => json_decode((string)$body, true),
+        ];
+        return [
+            'http_status' => 200,
+            'body' => '{"choices":[{"message":{"content":"{\\"ok\\":true}"}}]}',
+        ];
+    }
+);
+$expect(
+    !empty($contractResponse['ok']) &&
+        ($requestContract['method'] ?? null) === 'POST' &&
+        ($requestContract['url'] ?? null) ===
+            'https://api.groq.com/openai/v1/chat/completions' &&
+        in_array(
+            'Authorization: Bearer groq-test-duplicate',
+            $requestContract['headers'] ?? [],
+            true
+        ) &&
+        in_array('Content-Type: application/json', $requestContract['headers'] ?? [], true) &&
+        ($requestContract['body']['model'] ?? null) === 'openai/gpt-oss-120b' &&
+        !array_key_exists('search_parameters', $requestContract['body'] ?? []),
+    'The Groq request endpoint, headers, or payload format was incorrect.'
+);
+$invalidJsonResponse = groqClientRequest(
+    'GET',
+    'models',
+    null,
+    static fn(): array => ['http_status' => 200, 'body' => 'not-json']
+);
+$expect(
+    empty($invalidJsonResponse['ok']) &&
+        ($invalidJsonResponse['api_status'] ?? null) === 'invalid_api_json',
+    'An invalid provider JSON response was not distinguished.'
+);
+
+$modelListCalls = 0;
+$availableModel = groqClientModelIsAvailable(
+    'openai/gpt-oss-120b',
+    static function (
+        string $method,
+        string $url,
+        array $headers,
+        ?string $body,
+        int $timeout,
+        int $connectTimeout,
+        int $slot
+    ) use (&$modelListCalls): array {
+        $modelListCalls++;
+        return [
+            'http_status' => 200,
+            'body' => '{"data":[{"id":"openai/gpt-oss-120b"}]}',
+        ];
+    }
+);
+$expect(
+    !empty($availableModel['available']) &&
+        $modelListCalls === 1,
+    'Configured model availability was not verified against the model list.'
+);
+$expect(
+    groqClientModelIsAvailable('')['api_status'] === 'model_not_configured',
+    'An unset model was not rejected before a model API request.'
+);
+putenv('GROQ_TIMEOUT_SECONDS=5');
+$expect(
+    groqClientTimeouts()['timeout'] === 5,
+    'The Groq request timeout was not configurable.'
+);
+putenv('GROQ_TIMEOUT_SECONDS=');
+
+foreach ($originalGroqEnvironment as $name => $value) {
+    putenv($value === false ? $name : $name . '=' . $value);
+}
 
 echo "Passed {$checks} AI validation checks." . PHP_EOL;

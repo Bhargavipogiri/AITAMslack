@@ -97,8 +97,11 @@ function replyForResponse(PDO $pdo, int $replyId, ?int $currentUserId): ?array
         return null;
     }
 
-    $reply['can_manage'] = $currentUserId !== null
-        && (int)$reply['user_id'] === $currentUserId;
+    $reply['can_manage'] = replyIsAdmin()
+        || (
+            $currentUserId !== null
+            && (int)$reply['user_id'] === $currentUserId
+        );
 
     return $reply;
 }
@@ -731,8 +734,11 @@ try {
         }
 
         if (
-            $currentUserId === null
-            || (int)$existingReply['user_id'] !== $currentUserId
+            !$isAdmin
+            && (
+                $currentUserId === null
+                || (int)$existingReply['user_id'] !== $currentUserId
+            )
         ) {
             replyJsonResponse([
                 'ok' => false,
@@ -846,10 +852,13 @@ try {
         $conversationContext
     );
 
-    if (($replyValidation['result'] ?? '') === 'UNAVAILABLE') {
+    if (($replyValidation['result'] ?? '') === 'API_ERROR') {
         replyJsonResponse([
             'ok' => false,
-            'error' => 'Reply validation is temporarily unavailable. Please try again shortly.',
+            'error' => (string)($replyValidation['reason'] ??
+                collegeValidationUnavailableMessage(
+                    (string)($replyValidation['api_status'] ?? 'request_failed')
+                )),
         ], 503);
     }
 
@@ -877,7 +886,7 @@ try {
              FROM answer_replies
              WHERE answer_id = :answer_id
                AND user_id = :user_id
-               AND parent_id IS :parent_id
+               AND COALESCE(parent_id, 0) = COALESCE(:parent_id, 0)
                AND content = :content
                AND deleted_at IS NULL
                AND created_at >= (NOW() - INTERVAL 10 SECOND)

@@ -1,4 +1,3 @@
-
 <?php
 
 $envFile = dirname(__DIR__) . DIRECTORY_SEPARATOR . '.env';
@@ -7,14 +6,12 @@ if (!is_file($envFile) || !is_readable($envFile)) {
     error_log('AI CONFIGURATION ERROR: .env file is missing or unreadable.');
     return;
 }
-
 $lines = file($envFile, FILE_IGNORE_NEW_LINES | FILE_SKIP_EMPTY_LINES);
 
 if ($lines === false) {
     error_log('AI CONFIGURATION ERROR: Unable to read .env file.');
     return;
 }
-
 foreach ($lines as $line) {
     $line = trim($line);
 
@@ -54,8 +51,4 @@ foreach ($lines as $line) {
         putenv($name . '=' . $value);
         $_ENV[$name] = $value;
     }
-}
-
-if (!getenv('XAI_MODEL')) {
-    putenv('XAI_MODEL=grok-4.7');
 }
