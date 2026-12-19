@@ -1,12 +1,12 @@
 <?php
 require_once __DIR__ . '/includes/bootstrap.php';
 
-$returnTo = ($_GET['return_to'] ?? '') === 'ask-question.php'
-    ? 'ask-question.php'
-    : 'index.php';
+if (isset($_SESSION['admin_id'])) {
+    redirect('admin/dashboard.php');
+}
 
 if (isset($_SESSION['user_id'])) {
-    redirect($returnTo);
+    redirect('index.php');
 }
 
 if (empty($_SESSION['csrf_token'])) {
@@ -112,7 +112,6 @@ unset(
 
           <form id="loginForm" action="auth/login_process.php" method="POST" novalidate>
             <input type="hidden" name="csrf_token" value="<?php echo htmlspecialchars((string)$_SESSION['csrf_token'], ENT_QUOTES, 'UTF-8'); ?>" />
-            <input type="hidden" name="return_to" value="<?php echo htmlspecialchars($returnTo, ENT_QUOTES, 'UTF-8'); ?>" />
 
             <!-- Email Address -->
             <div class="form-group">
