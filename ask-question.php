@@ -12,7 +12,7 @@ ini_set('log_errors', '1');
    LOGIN PROTECTION
 ===================================== */
 
-$user = require_login();
+$user = require_login('ask-question.php');
 
 $userId = (int)($user['user_id'] ?? $user['id'] ?? 0);
 
@@ -28,6 +28,7 @@ if ($userId <= 0) {
 
 require_once __DIR__ . '/includes/ai_helpers.php';
 require_once __DIR__ . '/includes/ai_validation.php';
+require_once __DIR__ . '/includes/question_hashtags.php';
 
 error_log('ASK QUESTION DEBUG: AI helpers loaded');
 
@@ -116,7 +117,16 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         if (!$basicQuality['ok']) {
             $errors[] = (string)$basicQuality['reason'];
         }
-
+        if ($errors === []) {
+            $connection = db();
+            $duplicateCheck = findPotentialDuplicateQuestions(
+                $connection,
+                $old['title']
+            );
+            if (!empty($duplicateCheck['matches'])) {
+                $errors[] = 'A similar question may already exist. Please search the existing questions before submitting.';
+            }
+        }
     }
 
     if ($errors === []) {
@@ -164,21 +174,37 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 $selectedCategory
             );
 
-            /* SAVE ONLY AN EXPLICIT ACCEPT RESULT */
+            /* Save only an explicit AI acceptance. */
 
             if (($questionDecision['result'] ?? '') === 'API_ERROR') {
-                $errors[] = (string)($questionDecision['explanation'] ??
-                    collegeValidationUnavailableMessage(
-                        (string)($questionDecision['api_status'] ?? 'request_failed')
-                    ));
-
+                $errors[] = 'AI validation could not be completed. Your question was not submitted; your text is preserved. Please try again.';
             } elseif (($questionDecision['result'] ?? '') === 'REJECT') {
-                $errors[] = 'Your question must be clear and related to one of the AITAM categories. ' .
-                    ($questionDecision['explanation'] ?? '');
+                $moderationResult = $moderation['moderation'] ?? [];
+                $containsAbuse = is_array($moderationResult) && (
+                    ($moderationResult['is_vulgar'] ?? false) === true ||
+                    ($moderationResult['is_abusive'] ?? false) === true ||
+                    ($moderationResult['is_hateful'] ?? false) === true ||
+                    ($moderationResult['is_threatening'] ?? false) === true ||
+                    ($moderationResult['is_harassing'] ?? false) === true
+                );
+                $errors[] = $containsAbuse
+                    ? 'Your question contains inappropriate or abusive language. Please remove those words and try again.'
+                    : 'Your question must be clear and related to one of the AITAM categories. ' .
+                        ($questionDecision['explanation'] ?? '');
 
             } else {
 
-                $publicationStatus = 'APPROVED';
+                $publicationStatus = ($questionDecision['result'] ?? '') === 'ACCEPT'
+                    ? 'APPROVED'
+                    : 'PENDING';
+                $moderationCategory = collegeKnowledgeBaseCategory(
+                    (string)($moderation['moderation']['category'] ?? '')
+                );
+                if ($moderationCategory !== null) {
+                    $selectedCategory = $moderationCategory === 'CAMPUS_LIFE'
+                        ? 'Campus Life'
+                        : ucwords(strtolower(str_replace('_', ' ', $moderationCategory)));
+                }
                 $validation = collegeValidationResult(
                     'question',
                     'RELEVANT_AND_SUPPORTED',
@@ -250,6 +276,14 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     );
                 }
 
+                generateAndStoreQuestionHashtags(
+                    $connection,
+                    $questionId,
+                    $old['title'],
+                    $old['body'],
+                    $selectedCategory
+                );
+
                 /* RECORD AI MODERATION EVENT */
 
                 recordModerationEvent(
@@ -278,7 +312,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
                 set_flash(
                     'success',
-                    'Your question has been published successfully!'
+                    $publicationStatus === 'APPROVED'
+                        ? 'Question submitted successfully!'
+                        : 'Your question was submitted for moderator review.'
                 );
 
                 redirect('question-history.php');

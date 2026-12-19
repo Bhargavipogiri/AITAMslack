@@ -1,6 +1,7 @@
 <?php
 
 require_once __DIR__ . '/includes/bootstrap.php';
+require_once __DIR__ . '/includes/question_hashtags.php';
 
 $questionReportReasons = [
     'Spam or misleading question',
@@ -155,7 +156,11 @@ if (!in_array($selectedCategory, $categories, true)) {
     $selectedCategory = '';
 }
 
-$hasActiveFilters = $searchTerm !== '' || $selectedCategory !== '';
+$selectedHashtag = isset($_GET['hashtag']) && is_string($_GET['hashtag'])
+    ? normalizeQuestionHashtag(trim((string)$_GET['hashtag']))
+    : '';
+
+$hasActiveFilters = $searchTerm !== '' || $selectedCategory !== '' || $selectedHashtag !== '';
 $currentUserId = filter_var(
     $_SESSION['user_id'] ?? null,
     FILTER_VALIDATE_INT,
@@ -190,7 +195,7 @@ if (!empty($_SESSION['flash']['success'])) {
    HELPER FOR PAGINATION URLS
 ===================================== */
 
-$buildPageUrl = static function (int $targetPage) use ($searchTerm, $selectedCategory): string {
+$buildPageUrl = static function (int $targetPage) use ($searchTerm, $selectedCategory, $selectedHashtag): string {
     $params = ['page' => max(1, $targetPage)];
 
     if ($searchTerm !== '') {
@@ -198,6 +203,9 @@ $buildPageUrl = static function (int $targetPage) use ($searchTerm, $selectedCat
     }
     if ($selectedCategory !== '') {
         $params['category'] = $selectedCategory;
+    }
+    if ($selectedHashtag !== '') {
+        $params['hashtag'] = $selectedHashtag;
     }
 
     return 'question-history.php?' . http_build_query($params);
@@ -209,6 +217,7 @@ $buildPageUrl = static function (int $targetPage) use ($searchTerm, $selectedCat
 
 try {
     $connection = db();
+    ensureExistingQuestionHashtags($connection);
     $publicQuestionCount = (int) $connection
         ->query("SELECT COUNT(*) FROM questions WHERE publication_status = 'APPROVED'")
         ->fetchColumn();
@@ -226,6 +235,16 @@ try {
     if ($selectedCategory !== '') {
         $whereClauses[] = "q.category = :category";
         $queryParams['category'] = $selectedCategory;
+    }
+
+    if ($selectedHashtag !== '') {
+        $whereClauses[] =
+            'EXISTS (
+                SELECT 1 FROM question_hashtags qh
+                WHERE qh.question_id = q.id
+                  AND qh.hashtag = :hashtag
+            )';
+        $queryParams['hashtag'] = $selectedHashtag;
     }
 
     $whereSql = implode(' AND ', $whereClauses);
@@ -279,6 +298,13 @@ try {
     $stmt->execute();
 
     $questions = $stmt->fetchAll(PDO::FETCH_ASSOC);
+    foreach ($questions as &$question) {
+        $question['hashtags'] = getQuestionHashtags(
+            $connection,
+            (int)$question['id']
+        );
+    }
+    unset($question);
 
 } catch (PDOException $error) {
     error_log('Question History Error: ' . $error->getMessage());
@@ -552,6 +578,46 @@ body[data-theme="dark"] .question-card {
     line-height: 1.8;
     margin: 10px 0 20px;
     overflow-wrap: anywhere;
+}
+
+.question-hashtags {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin: -4px 0 16px;
+}
+
+.question-hashtag {
+    display: inline-flex;
+    align-items: center;
+    min-height: 28px;
+    padding: 5px 10px;
+    border-radius: 999px;
+    border: 1px solid var(--history-border);
+    background: var(--history-soft);
+    color: var(--history-heading);
+    text-decoration: none;
+    font-size: 13px;
+    font-weight: 700;
+}
+
+.question-hashtag:hover,
+.question-hashtag.selected {
+    border-color: var(--color-brand, #2563eb);
+    color: var(--color-brand, #2563eb);
+}
+
+.hashtag-filter-banner {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    margin: -8px 0 18px;
+    padding: 12px 14px;
+    border: 1px solid var(--history-border);
+    border-radius: 9px;
+    background: var(--history-card);
+    color: var(--history-text);
 }
 
 /* =====================================
@@ -1140,6 +1206,9 @@ body[data-theme="dark"] .page-btn.active {
     </div>
 
     <form class="question-filters" method="get" action="question-history.php" role="search">
+        <?php if ($selectedHashtag !== ''): ?>
+            <input type="hidden" name="hashtag" value="<?= e($selectedHashtag) ?>">
+        <?php endif; ?>
         <input
             type="search"
             name="q"
@@ -1169,6 +1238,24 @@ body[data-theme="dark"] .page-btn.active {
             <?= $hasActiveFilters ? '' : 'hidden' ?>
         >Clear</a>
     </form>
+
+    <?php if ($selectedHashtag !== ''): ?>
+        <?php
+        $clearHashtagParams = [];
+        if ($searchTerm !== '') {
+            $clearHashtagParams['q'] = $searchTerm;
+        }
+        if ($selectedCategory !== '') {
+            $clearHashtagParams['category'] = $selectedCategory;
+        }
+        $clearHashtagUrl = 'question-history.php' .
+            ($clearHashtagParams ? '?' . http_build_query($clearHashtagParams) : '');
+        ?>
+        <div class="hashtag-filter-banner">
+            <strong>Filtered by <?= e($selectedHashtag) ?></strong>
+            <a class="filter-clear" href="<?= e($clearHashtagUrl) ?>">Clear hashtag</a>
+        </div>
+    <?php endif; ?>
 
     <!-- QUESTION LIST -->
     <section class="question-list" id="question-list">
@@ -1236,6 +1323,27 @@ body[data-theme="dark"] .page-btn.active {
                     <p class="question-description">
                         <?= nl2br(e((string)$question['question_description'])) ?>
                     </p>
+
+                    <?php if (!empty($question['hashtags'])): ?>
+                        <div class="question-hashtags" aria-label="Question hashtags">
+                            <?php foreach ($question['hashtags'] as $hashtag): ?>
+                                <?php
+                                $hashtagParams = ['hashtag' => $hashtag];
+                                if ($searchTerm !== '') {
+                                    $hashtagParams['q'] = $searchTerm;
+                                }
+                                if ($selectedCategory !== '') {
+                                    $hashtagParams['category'] = $selectedCategory;
+                                }
+                                $hashtagUrl = 'question-history.php?' . http_build_query($hashtagParams);
+                                ?>
+                                <a
+                                    class="question-hashtag <?= $selectedHashtag === $hashtag ? 'selected' : '' ?>"
+                                    href="<?= e($hashtagUrl) ?>"
+                                ><?= e($hashtag) ?></a>
+                            <?php endforeach; ?>
+                        </div>
+                    <?php endif; ?>
 
                     <!-- QUESTION DETAILS -->
 

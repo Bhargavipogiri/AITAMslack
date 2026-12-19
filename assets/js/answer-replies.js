@@ -15,6 +15,7 @@
                 loaded: false,
                 hasMore: false,
                 nextOffset: 0,
+                loadingPromise: null,
             });
         }
 
@@ -82,7 +83,11 @@
     }
 
     function formatDate(value) {
-        const date = new Date(String(value || '').replace(' ', 'T'));
+        const timestamp = String(value || '').trim().replace(' ', 'T');
+        const normalizedTimestamp = /(?:Z|[+-]\d{2}:\d{2})$/i.test(timestamp)
+            ? timestamp
+            : timestamp + 'Z';
+        const date = new Date(normalizedTimestamp);
 
         if (Number.isNaN(date.getTime())) {
             return 'Unknown';
@@ -214,6 +219,13 @@
         header.append(author, role, date);
         body.appendChild(header);
 
+        const children = createElement('div', 'reply-children');
+        children.id = 'reply-children-' + String(reply.id);
+        children.hidden = true;
+        const childNodes = state.childrenByParent
+            ? state.childrenByParent.get(String(reply.id)) || []
+            : [];
+
         const content = createElement(
             'p',
             'reply-content',
@@ -241,6 +253,16 @@
                 actions.appendChild(replyAction);
             }
 
+            const reportAction = createElement(
+                'button',
+                'reply-action danger',
+                'Report'
+            );
+            reportAction.type = 'button';
+            reportAction.dataset.reportContent = 'reply';
+            reportAction.dataset.reportId = String(reply.id);
+            actions.appendChild(reportAction);
+
             if (reply.can_manage) {
                 const editAction = createElement(
                     'button',
@@ -263,17 +285,29 @@
                 actions.append(editAction, deleteAction);
             }
 
+            if (childNodes.length > 0) {
+                const childrenToggle = createElement(
+                    'button',
+                    'reply-action reply-children-toggle'
+                );
+                childrenToggle.type = 'button';
+                childrenToggle.dataset.replyChildrenToggle = 'true';
+                childrenToggle.dataset.replyId = String(reply.id);
+                childrenToggle.setAttribute('aria-expanded', 'false');
+                childrenToggle.setAttribute('aria-controls', children.id);
+                childrenToggle.append(
+                    document.createTextNode('Reply (' + childNodes.length + ') '),
+                    createElement('span', 'reply-child-caret', 'v')
+                );
+                actions.appendChild(childrenToggle);
+            }
+
             if (actions.childNodes.length > 0) {
                 body.appendChild(actions);
             }
         }
 
         node.append(avatar, body);
-
-        const children = createElement('div', 'reply-children');
-        const childNodes = state.childrenByParent
-            ? state.childrenByParent.get(String(reply.id)) || []
-            : [];
 
         childNodes.forEach(function (child) {
             children.appendChild(
@@ -330,42 +364,63 @@
         }
     }
 
-    function loadReplies(answerItem, offset) {
+    function loadReplies(answerItem, offset, loadAll) {
         const answerId = answerItem.dataset.answerId;
         const state = getState(answerId);
         const loading = answerItem.querySelector('[data-reply-loading]');
         const requestOffset = offset || 0;
 
+        if (state.loadingPromise) {
+            return state.loadingPromise;
+        }
+
         if (loading) {
             loading.hidden = false;
         }
 
-        const url = endpoint +
-            '?action=list&answer_id=' + encodeURIComponent(answerId) +
-            '&limit=50&offset=' + encodeURIComponent(String(requestOffset));
+        function loadPage(pageOffset) {
+            const url = endpoint +
+                '?action=list&answer_id=' + encodeURIComponent(answerId) +
+                '&limit=50&offset=' + encodeURIComponent(String(pageOffset));
 
-        return fetch(url, {
-            headers: {
-                Accept: 'application/json',
-            },
-            credentials: 'same-origin',
-        }).then(parseJson).then(function (payload) {
-            payload.replies.forEach(function (reply) {
-                state.replies.set(String(reply.id), reply);
+            return fetch(url, {
+                headers: {
+                    Accept: 'application/json',
+                },
+                credentials: 'same-origin',
+            }).then(parseJson).then(function (payload) {
+                payload.replies.forEach(function (reply) {
+                    state.replies.set(String(reply.id), reply);
+                });
+
+                state.loaded = true;
+                state.hasMore = Boolean(payload.has_more);
+                state.nextOffset = Number(payload.next_offset || 0);
+                setReplyCount(answerItem, payload.reply_count);
+                renderReplies(answerItem);
+
+                if (loadAll && state.hasMore) {
+                    return loadPage(state.nextOffset);
+                }
             });
+        }
 
-            state.loaded = true;
-            state.hasMore = Boolean(payload.has_more);
-            state.nextOffset = Number(payload.next_offset || 0);
-            setReplyCount(answerItem, payload.reply_count);
-            renderReplies(answerItem);
-        }).catch(function (error) {
-            setFeedback(answerItem, error.message, 'error');
-        }).finally(function () {
-            if (loading) {
-                loading.hidden = true;
-            }
-        });
+        const loadingPromise = loadPage(requestOffset)
+            .then(function () {
+                setFeedback(answerItem, '', '');
+            })
+            .catch(function (error) {
+                setFeedback(answerItem, error.message, 'error');
+            })
+            .finally(function () {
+                state.loadingPromise = null;
+                if (loading) {
+                    loading.hidden = true;
+                }
+            });
+        state.loadingPromise = loadingPromise;
+
+        return loadingPromise;
     }
 
     function getMainForm(answerItem) {
@@ -583,8 +638,7 @@
             }
         }).catch(function (error) {
             const message = error instanceof TypeError
-                || error.message === 'The server returned an invalid response.'
-                ? 'Reply validation is temporarily unavailable. Please try again shortly.'
+                ? 'Unable to submit your reply right now. Your text is preserved; please try again.'
                 : error.message;
             setFeedback(answerItem, message, 'error');
         }).finally(function () {
@@ -603,7 +657,12 @@
     function deleteReply(answerItem, replyId) {
         const mainForm = getMainForm(answerItem);
 
-        if (!mainForm || !window.confirm('Delete this reply?')) {
+        if (
+            !mainForm
+            || !window.confirm(
+                'Delete this reply and its nested replies? They will be hidden but preserved.'
+            )
+        ) {
             return;
         }
 
@@ -654,15 +713,52 @@
             const shouldOpen = thread.hidden;
             thread.hidden = !shouldOpen;
             toggle.setAttribute('aria-expanded', String(shouldOpen));
+            toggle.setAttribute(
+                'aria-label',
+                shouldOpen ? 'Hide replies' : 'Show replies'
+            );
 
             if (shouldOpen) {
                 const state = getState(answerItem.dataset.answerId);
 
-                if (!state.loaded) {
-                    loadReplies(answerItem, 0);
+                if (!state.loaded || state.hasMore) {
+                    loadReplies(
+                        answerItem,
+                        state.loaded ? state.nextOffset : 0,
+                        true
+                    );
                 }
             }
 
+            return;
+        }
+
+        const childrenToggle = event.target.closest(
+            '[data-reply-children-toggle]'
+        );
+
+        if (childrenToggle) {
+            const replyNode = answerItem.querySelector(
+                '[data-reply-id="' + childrenToggle.dataset.replyId + '"]'
+            );
+            const children = replyNode
+                ? replyNode.querySelector('.reply-children')
+                : null;
+
+            if (children) {
+                const shouldOpen = children.hidden;
+                children.hidden = !shouldOpen;
+                childrenToggle.setAttribute(
+                    'aria-expanded',
+                    String(shouldOpen)
+                );
+                const caret = childrenToggle.querySelector(
+                    '.reply-child-caret'
+                );
+                if (caret) {
+                    caret.textContent = shouldOpen ? '^' : 'v';
+                }
+            }
             return;
         }
 
@@ -671,7 +767,7 @@
         if (loadMore) {
             const state = getState(answerItem.dataset.answerId);
             loadMore.disabled = true;
-            loadReplies(answerItem, state.nextOffset).finally(function () {
+            loadReplies(answerItem, state.nextOffset, false).finally(function () {
                 loadMore.disabled = false;
             });
             return;

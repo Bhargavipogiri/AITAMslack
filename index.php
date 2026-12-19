@@ -1811,20 +1811,22 @@ img {
 const menuToggle = document.getElementById("menuToggle");
 const navLinks = document.getElementById("navLinks");
 
-menuToggle.addEventListener("click", () => {
-  const isOpen = navLinks.classList.toggle("active");
+if (menuToggle && navLinks) {
+  menuToggle.addEventListener("click", () => {
+    const isOpen = navLinks.classList.toggle("active");
 
-  menuToggle.setAttribute("aria-expanded", isOpen);
-  menuToggle.textContent = isOpen ? "✕" : "☰";
-});
-
-navLinks.querySelectorAll("a").forEach(link => {
-  link.addEventListener("click", () => {
-    navLinks.classList.remove("active");
-    menuToggle.setAttribute("aria-expanded", "false");
-    menuToggle.textContent = "☰";
+    menuToggle.setAttribute("aria-expanded", isOpen);
+    menuToggle.textContent = isOpen ? "✕" : "☰";
   });
-});
+
+  navLinks.querySelectorAll("a").forEach(link => {
+    link.addEventListener("click", () => {
+      navLinks.classList.remove("active");
+      menuToggle.setAttribute("aria-expanded", "false");
+      menuToggle.textContent = "☰";
+    });
+  });
+}
 
 
 /* --------------------------------
@@ -1833,25 +1835,27 @@ navLinks.querySelectorAll("a").forEach(link => {
 
 const themeToggle = document.getElementById("themeToggle");
 
-function updateThemeButton() {
-  const isDark = document.documentElement.dataset.theme === "dark";
+if (themeToggle) {
+  function updateThemeButton() {
+    const isDark = document.documentElement.dataset.theme === "dark";
 
-  themeToggle.textContent = isDark ? "☀" : "☾";
-  themeToggle.setAttribute(
-    "aria-label",
-    isDark ? "Switch to light mode" : "Switch to dark mode"
-  );
-}
+    themeToggle.textContent = isDark ? "☀" : "☾";
+    themeToggle.setAttribute(
+      "aria-label",
+      isDark ? "Switch to light mode" : "Switch to dark mode"
+    );
+  }
 
-themeToggle.addEventListener("click", () => {
-  const isDark = document.documentElement.dataset.theme === "dark";
+  themeToggle.addEventListener("click", () => {
+    const isDark = document.documentElement.dataset.theme === "dark";
 
-  document.documentElement.dataset.theme = isDark ? "light" : "dark";
+    document.documentElement.dataset.theme = isDark ? "light" : "dark";
+
+    updateThemeButton();
+  });
 
   updateThemeButton();
-});
-
-updateThemeButton();
+}
 
 
 /* --------------------------------
@@ -1871,13 +1875,15 @@ function closeSearch() {
   searchOverlay.classList.remove("active");
 }
 
-searchButton.addEventListener("click", openSearch);
+if (searchButton && searchOverlay && siteSearch) {
+  searchButton.addEventListener("click", openSearch);
 
-searchOverlay.addEventListener("click", event => {
-  if (event.target === searchOverlay) {
-    closeSearch();
-  }
-});
+  searchOverlay.addEventListener("click", event => {
+    if (event.target === searchOverlay) {
+      closeSearch();
+    }
+  });
+}
 
 document.addEventListener("keydown", event => {
   if (event.key === "Escape") {
@@ -1885,44 +1891,47 @@ document.addEventListener("keydown", event => {
   }
 });
 
-document.getElementById("searchForm").addEventListener("submit", event => {
-  event.preventDefault();
+const searchForm = document.getElementById("searchForm");
+if (searchForm && siteSearch) {
+  searchForm.addEventListener("submit", event => {
+    event.preventDefault();
 
-  const query = siteSearch.value.trim().toLowerCase();
+    const query = siteSearch.value.trim().toLowerCase();
 
-  if (!query) return;
+    if (!query) return;
 
-  const searchableElements = document.querySelectorAll(
-    ".channel-card, .event-card, .qa-verify-copy"
-  );
+    const searchableElements = document.querySelectorAll(
+      ".channel-card, .event-card, .qa-verify-copy"
+    );
 
-  let matchFound = false;
+    let matchFound = false;
 
-  searchableElements.forEach(element => {
-    const matches = element.textContent.toLowerCase().includes(query);
+    searchableElements.forEach(element => {
+      const matches = element.textContent.toLowerCase().includes(query);
 
-    if (matches && !matchFound) {
-      element.scrollIntoView({
-        behavior: "smooth",
-        block: "center"
-      });
+      if (matches && !matchFound) {
+        element.scrollIntoView({
+          behavior: "smooth",
+          block: "center"
+        });
 
-      element.style.outline = "3px solid var(--color-blue-500)";
+        element.style.outline = "3px solid var(--color-blue-500)";
 
-      setTimeout(() => {
-        element.style.outline = "";
-      }, 2000);
+        setTimeout(() => {
+          element.style.outline = "";
+        }, 2000);
 
-      matchFound = true;
+        matchFound = true;
+      }
+    });
+
+    closeSearch();
+
+    if (!matchFound) {
+      showToast("No matching information found. Try another search.");
     }
   });
-
-  closeSearch();
-
-  if (!matchFound) {
-    showToast("No matching information found. Try another search.");
-  }
-});
+}
 
 
 /* --------------------------------
@@ -1943,25 +1952,6 @@ function showToast(message) {
   }, 3500);
 }
 
-
-/* --------------------------------
-<<<<<<< HEAD
-=======
-   GET STARTED BUTTON
---------------------------------- */
-
-document.getElementById("joinButton").addEventListener("click", () => {
-  window.location.href = "question-history.php";
-});
-
-
-/* --------------------------------
->>>>>>> b947dfc34870c8399a1cb9ba5f27a9e8265c3952
-   FOOTER YEAR
---------------------------------- */
-
-document.getElementById("currentYear").textContent =
-  new Date().getFullYear();
 
 </script>
 <?php include 'footer.php'; ?>

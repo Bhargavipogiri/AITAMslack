@@ -7,6 +7,7 @@ require_once __DIR__ . '/includes/user-points.php';
 require_once __DIR__ . '/lesder-db.php';
 
 $databaseError = '';
+$answerRepliesAvailable = false;
 
 $perPage = 10;
 $pageInput = $_SERVER['REQUEST_METHOD'] === 'POST'
@@ -127,6 +128,41 @@ $currentUserId = filter_var(
 $hasUserSession = $currentUserId !== false && $currentUserId !== null;
 $canAnswer = $hasUserSession;
 $accountRestricted = false;
+$answerRequestExpectsJson = static function (): bool {
+    return str_contains(
+        strtolower((string)($_SERVER['HTTP_ACCEPT'] ?? '')),
+        'application/json'
+    ) || strtolower((string)($_SERVER['HTTP_X_REQUESTED_WITH'] ?? '')) === 'xmlhttprequest';
+};
+$respondAnswerJson = static function (
+    int $status,
+    string $result,
+    string $message,
+    array $details = [],
+    ?int $questionId = null
+): void {
+    http_response_code($status);
+    header('Content-Type: application/json; charset=utf-8');
+    header('Cache-Control: no-store');
+    $payload = array_merge([
+        'ok' => in_array($result, ['approved', 'review', 'duplicate'], true),
+        'result' => $result,
+        'message' => $message,
+    ], $details);
+    if ($questionId !== null && $questionId > 0) {
+        $payload['submission_token'] = moderationSubmissionToken(
+            'answer',
+            $questionId
+        );
+    }
+    echo json_encode(
+        $payload,
+        JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES |
+            JSON_INVALID_UTF8_SUBSTITUTE | JSON_HEX_TAG |
+            JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT
+    );
+    exit();
+};
 
 if ($canAnswer) {
     $accountStatusStmt = $conn->prepare(
@@ -143,7 +179,25 @@ if ($canAnswer) {
 
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
-    verify_csrf();
+    $expectsJson = $answerRequestExpectsJson();
+    if ($expectsJson) {
+        $submittedToken = $_POST['csrf_token'] ?? null;
+        $sessionToken = $_SESSION['csrf_token'] ?? null;
+        if (
+            !is_string($submittedToken) ||
+            !is_string($sessionToken) ||
+            $sessionToken === '' ||
+            !hash_equals($sessionToken, $submittedToken)
+        ) {
+            $respondAnswerJson(
+                403,
+                'error',
+                'Your session security check expired. Refresh the page and try again.'
+            );
+        }
+    } else {
+        verify_csrf();
+    }
 
     $questionIdInput = $_POST['question_id'] ?? '';
     $questionId = is_string($questionIdInput) || is_int($questionIdInput)
@@ -161,6 +215,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     $redirectPageExtra = $pageNumber > 1 ? ['page' => $pageNumber] : [];
 
     if (!$canAnswer) {
+        if ($expectsJson) {
+            $respondAnswerJson(401, 'error', 'Please sign in before submitting an answer.');
+        }
         if ($accountRestricted) {
             unset(
                 $_SESSION['user_id'],
@@ -178,6 +235,15 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     }
 
     if ($questionId === false || $questionId < 1 || $answerText === '') {
+        if ($expectsJson) {
+            $respondAnswerJson(
+                422,
+                'error',
+                'Enter a meaningful answer before submitting.',
+                [],
+                $questionId === false || $questionId < 1 ? null : (int)$questionId
+            );
+        }
         header('Location: ' . $buildAnswerUrl(
             $questionId === false ? null : (int)$questionId,
             $searchQuery,
@@ -190,24 +256,77 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     $question = [];
     $redirectAfterSuccessfulAnswer = static function (
         string $category,
-        string $reason = 'Your answer was saved successfully.'
+        string $reason = 'Your answer was saved successfully.',
+        string $successStatus = 'approved',
+        string $successMessage = ''
     ) use (
         $buildAnswerUrl,
+        $expectsJson,
+        $respondAnswerJson,
         $questionId,
         $searchQuery,
         $selectedCategory,
         $redirectPageExtra
     ): void {
+        if ($expectsJson) {
+            $answerStmt = db()->prepare(
+                'SELECT a.id, a.question_id, a.user_id, a.answer_text,
+                        a.publication_status, a.created_at,
+                        u.full_name AS author_name, u.department AS author_department
+                 FROM answers a
+                 LEFT JOIN users u ON u.user_id = a.user_id
+                 WHERE a.submission_token = :submission_token
+                 LIMIT 1'
+            );
+            $answerStmt->execute([
+                ':submission_token' => $_POST['submission_token'] ?? '',
+            ]);
+            $savedAnswer = $answerStmt->fetch(PDO::FETCH_ASSOC);
+            $status = $successStatus === 'approved' ? 201 : 202;
+            $respondAnswerJson(
+                $status,
+                $successStatus === 'approved' ? 'approved' : 'review',
+                $successMessage !== ''
+                    ? $successMessage
+                    : ($successStatus === 'approved'
+                    ? 'Your answer has been submitted successfully!'
+                    : 'Your answer has been submitted for review.'),
+                [
+                    'category' => $category,
+                    'answer' => is_array($savedAnswer) ? [
+                        'id' => (int)$savedAnswer['id'],
+                        'question_id' => (int)$savedAnswer['question_id'],
+                        'user_id' => (int)$savedAnswer['user_id'],
+                        'text' => (string)$savedAnswer['answer_text'],
+                        'author_name' => (string)($savedAnswer['author_name'] ?? ''),
+                        'author_department' => (string)($savedAnswer['author_department'] ?? ''),
+                        'created_at' => (string)$savedAnswer['created_at'],
+                        'publication_status' => (string)$savedAnswer['publication_status'],
+                    ] : null,
+                    'question_status' => $successStatus === 'approved'
+                        ? 'Answered'
+                        : 'Pending',
+                ],
+                (int)$questionId
+            );
+        }
         $_SESSION['flash']['answer_validation'] = [
-            'result' => 'ACCEPT',
+            'result' => $successStatus === 'approved'
+                ? 'ACCEPT'
+                : 'REVIEW_REQUIRED',
             'reason' => $reason,
+            'message' => $successMessage !== ''
+                ? $successMessage
+                : ($successStatus === 'approved'
+                    ? 'Your answer has been submitted successfully!'
+                    : 'Your answer has been submitted for review.'),
             'category' => $category,
         ];
         header('Location: ' . $buildAnswerUrl(
             (int)$questionId,
             $searchQuery,
             $selectedCategory,
-            array_merge($redirectPageExtra, ['success' => 'approved'])
+            array_merge($redirectPageExtra, ['success' => $successStatus])
         ));
         exit();
     };
@@ -237,6 +356,15 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $question = $check->fetch(PDO::FETCH_ASSOC);
 
         if (!$question) {
+            if ($expectsJson) {
+                $respondAnswerJson(
+                    404,
+                    'error',
+                    'The selected question is no longer available.',
+                    [],
+                    (int)$questionId
+                );
+            }
             header('Location: ' . $buildAnswerUrl(
                 (int)$questionId,
                 $searchQuery,
@@ -247,6 +375,15 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         }
 
         if ($submissionToken === null) {
+            if ($expectsJson) {
+                $respondAnswerJson(
+                    422,
+                    'error',
+                    'Refresh the page before submitting this answer.',
+                    [],
+                    (int)$questionId
+                );
+            }
             header('Location: ' . $buildAnswerUrl(
                 (int)$questionId,
                 $searchQuery,
@@ -271,14 +408,30 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 (int)$existingSubmission['question_id'] === (int)$questionId &&
                 (int)$existingSubmission['user_id'] === (int)$currentUserId &&
                 (string)$existingSubmission['answer_text'] === $answerText &&
-                $existingSubmission['publication_status'] === 'APPROVED'
+                in_array(
+                    $existingSubmission['publication_status'],
+                    ['APPROVED', 'PENDING'],
+                    true
+                )
             ) {
                 $redirectAfterSuccessfulAnswer(
                     (string)($question['category'] ?? 'Unknown'),
-                    'Your answer was already saved.'
+                    'Your answer was already saved.',
+                    $existingSubmission['publication_status'] === 'APPROVED'
+                        ? 'approved'
+                        : 'review'
                 );
             }
 
+            if ($expectsJson) {
+                $respondAnswerJson(
+                    409,
+                    'error',
+                    'This submission token was already used. Refresh before trying again.',
+                    [],
+                    (int)$questionId
+                );
+            }
             header('Location: ' . $buildAnswerUrl(
                 (int)$questionId,
                 $searchQuery,
@@ -297,6 +450,15 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $questionId,
             $submissionToken
         )) {
+            if ($expectsJson) {
+                $respondAnswerJson(
+                    409,
+                    'error',
+                    'This answer is already being processed. Please refresh before trying again.',
+                    [],
+                    (int)$questionId
+                );
+            }
             header('Location: ' . $buildAnswerUrl(
                 (int)$questionId,
                 $searchQuery,
@@ -315,6 +477,15 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             : strlen($answerText);
 
         if ($answerLength > 10000) {
+            if ($expectsJson) {
+                $respondAnswerJson(
+                    422,
+                    'error',
+                    'Your answer must not exceed 10,000 characters.',
+                    [],
+                    (int)$questionId
+                );
+            }
             header('Location: ' . $buildAnswerUrl(
                 (int)$questionId,
                 $searchQuery,
@@ -326,6 +497,15 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
         $basicQuality = moderationBasicQualityCheck('answer', $answerText);
         if (!$basicQuality['ok']) {
+            if ($expectsJson) {
+                $respondAnswerJson(
+                    422,
+                    'rejected',
+                    'Your answer was rejected because it violates community guidelines.',
+                    [],
+                    (int)$questionId
+                );
+            }
             $_SESSION['flash']['answer_submission_draft'] = [
                 'question_id' => (int)$questionId,
                 'answer_text' => $answerText,
@@ -358,58 +538,101 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
 
         /* AI validates the answer against the question and its category knowledge. */
-        $moderation = groqRateLimitAllowed((int)$currentUserId, 'answer')
-            ? moderateAnswer(
-                (string)$question['question_title'],
-                (string)$question['question_description'],
-                $answerText,
-                $possibleDuplicates,
-                (string)($question['category'] ?? '')
-            )
-            : groqModerationFailure('answer', 'rate_limited');
+        try {
+            $moderation = groqRateLimitAllowed((int)$currentUserId, 'answer')
+                ? moderateAnswer(
+                    (string)$question['question_title'],
+                    (string)$question['question_description'],
+                    $answerText,
+                    $possibleDuplicates,
+                    (string)($question['category'] ?? '')
+                )
+                : groqModerationFailure('answer', 'rate_limited');
+        } catch (Throwable $moderationError) {
+            error_log(
+                'Answer AI validation exception: ' .
+                get_class($moderationError) . ' (' .
+                $moderationError->getCode() . ')'
+            );
+            $moderation = groqModerationFailure('answer', 'validation_exception');
+        }
 
         $answerDecision = collegeAnswerKnowledgeBaseDecision(
             $moderation,
             (string)($question['category'] ?? '')
         );
+        if (($answerDecision['result'] ?? '') === 'API_ERROR') {
+            $answerDecision = collegeDeterministicAnswerFallback(
+                (string)$question['question_title'],
+                (string)$question['question_description'],
+                $answerText,
+                (string)($question['category'] ?? '')
+            );
+        }
         if (!in_array(
             $answerDecision['result'] ?? null,
-            ['ACCEPT', 'REJECT', 'API_ERROR'],
+            ['ACCEPT', 'REJECT', 'REVIEW_REQUIRED', 'API_ERROR'],
             true
         )) {
             $answerDecision = [
-                'result' => 'API_ERROR',
+                'result' => 'REVIEW_REQUIRED',
                 'api_status' => 'invalid_model_response',
-                'explanation' => collegeValidationUnavailableMessage(
-                    'invalid_model_response'
-                ),
+                'explanation' => 'The answer needs moderator review.',
             ];
         }
 
         if (($answerDecision['result'] ?? '') === 'API_ERROR') {
+            $validationStatus = (string)($answerDecision['api_status'] ??
+                $moderation['api_status'] ?? 'request_failed');
             error_log(
                 'Answer validation unavailable: ' .
-                ($answerDecision['api_status'] ??
-                    $moderation['api_status'] ?? 'invalid_model_response')
+                $validationStatus
             );
             $_SESSION['flash']['answer_submission_draft'] = [
                 'question_id' => (int)$questionId,
                 'answer_text' => $answerText,
             ];
+            $message = 'AI validation could not be completed. Your answer was not submitted; your text is preserved. Please try again.';
+            if ($expectsJson) {
+                $respondAnswerJson(
+                    503,
+                    'validation_unavailable',
+                    $message,
+                    [],
+                    (int)$questionId
+                );
+            }
             header('Location: ' . $buildAnswerUrl(
                 (int)$questionId,
                 $searchQuery,
                 $selectedCategory,
                 array_merge($redirectPageExtra, [
                     'error' => 'validation',
-                    'validation_status' => (string)($answerDecision['api_status'] ??
-                        $moderation['api_status'] ?? 'request_failed'),
+                    'validation_status' => $validationStatus,
                 ])
             ));
             exit();
         }
 
         if (($answerDecision['result'] ?? '') === 'REJECT') {
+            $isModerationViolation = !empty($moderation['ok']) && (
+                ($moderation['moderation']['is_spam'] ?? false) === true ||
+                ($moderation['moderation']['is_abusive'] ?? false) === true ||
+                ($moderation['moderation']['is_hateful'] ?? false) === true ||
+                ($moderation['moderation']['is_harmful'] ?? false) === true ||
+                ($moderation['moderation']['is_threatening'] ?? false) === true
+            );
+            if ($expectsJson) {
+                $respondAnswerJson(
+                    422,
+                    'rejected',
+                    $isModerationViolation
+                        ? 'Your answer was rejected because it violates community guidelines.'
+                        : 'Your answer is not relevant to this question. Please provide a meaningful answer.',
+                    [],
+                    (int)$questionId
+                );
+            }
             $_SESSION['flash']['answer_submission_draft'] = [
                 'question_id' => (int)$questionId,
                 'answer_text' => $answerText,
@@ -426,12 +649,14 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             exit();
         }
 
-        $publicationStatus = 'APPROVED';
+        $publicationStatus = ($answerDecision['result'] ?? '') === 'ACCEPT'
+            ? 'APPROVED'
+            : 'PENDING';
         $validation = collegeValidationResult(
             'answer',
-            'RELEVANT',
+            $publicationStatus === 'APPROVED' ? 'RELEVANT' : 'REVIEW_REQUIRED',
             (string)($question['category'] ?? 'Unknown'),
-            'groq_knowledge_base',
+            (string)($moderation['api_status'] ?? 'groq_knowledge_base'),
             $moderation['model'] ?? null
         );
 
@@ -447,6 +672,13 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
         if ($accountStatusStmt->fetchColumn() !== 'active') {
             $conn->rollBack();
+            if ($expectsJson) {
+                $respondAnswerJson(
+                    401,
+                    'error',
+                    'Your account cannot submit answers. Please sign in again.'
+                );
+            }
             unset(
                 $_SESSION['user_id'],
                 $_SESSION['full_name'],
@@ -466,7 +698,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
              FROM answers
              WHERE question_id = :question_id
                AND user_id = :user_id
-               AND publication_status = \'APPROVED\'
+               AND publication_status IN (\'APPROVED\', \'PENDING\')
                AND answer_text = :answer_text
              LIMIT 1
              FOR UPDATE'
@@ -479,6 +711,15 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
         if ($duplicateAnswerStmt->fetchColumn() !== false) {
             $conn->rollBack();
+            if ($expectsJson) {
+                $respondAnswerJson(
+                    409,
+                    'duplicate',
+                    'You have already submitted this answer for the selected question.',
+                    [],
+                    (int)$questionId
+                );
+            }
             header('Location: ' . $buildAnswerUrl(
                 (int)$questionId,
                 $searchQuery,
@@ -568,9 +809,19 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         synchronizeUserPoints($conn, (int)$currentUserId);
 
         $conn->commit();
+        $submissionMessage = $publicationStatus === 'PENDING' &&
+                empty($moderation['ok'])
+            ? 'AI validation is temporarily unavailable. Your answer has been submitted for review.'
+            : ($publicationStatus === 'APPROVED'
+                ? 'Your answer has been submitted successfully!'
+                : 'Your answer has been submitted for review.');
         $redirectAfterSuccessfulAnswer(
             (string)$validation['category'],
-            (string)$answerDecision['explanation']
+            $publicationStatus === 'APPROVED'
+                ? (string)$answerDecision['explanation']
+                : 'Your answer was submitted for moderator review.',
+            $publicationStatus === 'APPROVED' ? 'approved' : 'review',
+            $submissionMessage
         );
 
     } catch (Throwable $ex) {
@@ -596,11 +847,18 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     (int)$savedSubmission['question_id'] === (int)$questionId &&
                     (int)$savedSubmission['user_id'] === (int)$currentUserId &&
                     (string)$savedSubmission['answer_text'] === $answerText &&
-                    $savedSubmission['publication_status'] === 'APPROVED'
+                    in_array(
+                        $savedSubmission['publication_status'],
+                        ['APPROVED', 'PENDING'],
+                        true
+                    )
                 ) {
                     $redirectAfterSuccessfulAnswer(
                         (string)($question['category'] ?? 'Unknown'),
-                        'Your answer was already saved.'
+                        'Your answer was already saved.',
+                        $savedSubmission['publication_status'] === 'APPROVED'
+                            ? 'approved'
+                            : 'review'
                     );
                 }
             } catch (PDOException $lookupException) {
@@ -631,6 +889,17 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             substr($technicalMessage, 0, 1000)
         );
 
+        if ($expectsJson) {
+            $respondAnswerJson(
+                500,
+                'database_error',
+                'Unable to save your answer due to a database error. Please try again.',
+                [],
+                $questionId !== false && $questionId > 0
+                    ? (int)$questionId
+                    : null
+            );
+        }
         $_SESSION['flash']['answer_submission_draft'] = [
             'question_id' => (int)$questionId,
             'answer_text' => $answerText,
@@ -707,6 +976,13 @@ try {
                 q.question_title,
                 q.question_description,
                 q.category,
+                q.status,
+                (
+                    SELECT COUNT(*)
+                    FROM answers answer_count
+                    WHERE answer_count.question_id = q.id
+                      AND answer_count.publication_status = 'APPROVED'
+                ) AS answer_count,
                 q.created_at
             FROM questions q
             WHERE {$whereSql}
@@ -1020,6 +1296,19 @@ body[data-theme="dark"] .question-card {
 
     border-radius: 20px;
 
+    font-size: 13px;
+    font-weight: 700;
+}
+
+.question-summary-meta {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 9px;
+}
+
+.question-answer-status {
+    color: var(--answer-muted);
     font-size: 13px;
     font-weight: 700;
 }
@@ -1390,6 +1679,20 @@ body[data-theme="dark"] .question-card {
     outline-offset: 3px;
 }
 
+.answer-form button:disabled {
+    opacity: 0.65;
+    cursor: wait;
+    transform: none;
+}
+
+.answer-submit-feedback {
+    margin: 14px 0 0;
+}
+
+.answer-submit-feedback[hidden] {
+    display: none;
+}
+
 /* =====================================
    SUCCESS AND ERROR MESSAGES
 ===================================== */
@@ -1639,15 +1942,15 @@ body[data-theme="dark"] .page-btn.active {
 
 
     <!-- SUCCESS MESSAGE -->
-    <?php if (isset($_GET['success'])): ?>
+    <?php if (isset($_GET['success']) && !is_array($answerValidationNotice)): ?>
 
         <div class="message <?= $_GET['success'] === 'approved' ? 'success' : 'review' ?>" role="status">
             <?php if ($_GET['success'] === 'approved'): ?>
-                Your answer has been published successfully!
+                Your answer has been submitted successfully!
             <?php elseif ($_GET['success'] === 'irrelevant'): ?>
                 Your answer does not address this question and was not submitted.
             <?php else: ?>
-                Your answer could not be confirmed as safe and relevant, so it was not published. The original submission is retained.
+                Your answer has been submitted for review.
             <?php endif; ?>
         </div>
 
@@ -1665,11 +1968,10 @@ body[data-theme="dark"] .page-btn.active {
             : ($validationNoticeResult === 'REJECT' ? 'error' : 'review');
         ?>
         <div class="message <?= e($validationNoticeClass) ?>" role="status">
-            <strong>
-                Validation: <?= e($validationNoticeResult) ?>
-                · <?= e((string)($answerValidationNotice['category'] ?? 'Unknown')) ?>
-            </strong>
-            <?= e((string)($answerValidationNotice['reason'] ?? 'The answer could not be validated.')) ?>
+            <?= e((string)($answerValidationNotice['message'] ??
+                ($validationNoticeResult === 'REVIEW_REQUIRED'
+                    ? 'Your answer has been submitted for review.'
+                    : ($answerValidationNotice['reason'] ?? 'Your answer has been submitted successfully.')))) ?>
         </div>
     <?php endif; ?>
 
@@ -1683,7 +1985,7 @@ body[data-theme="dark"] .page-btn.active {
 
             if ($_GET['error'] === 'database') {
 
-                echo 'Unable to save your answer. Please try again.';
+                echo 'Unable to save your answer due to a database error. Please try again.';
 
             } elseif ($_GET['error'] === 'validation') {
 
@@ -1802,9 +2104,17 @@ body[data-theme="dark"] .page-btn.active {
                     <?= nl2br(e((string)$question['question_description'])) ?>
                 </p>
 
-                <span class="category">
-                    <?= e((string)$question['category']) ?>
-                </span>
+                <div class="question-summary-meta">
+                    <span class="category">
+                        <?= e((string)$question['category']) ?>
+                    </span>
+                    <span
+                        class="question-answer-status"
+                        data-question-status
+                    ><?= strcasecmp((string)$question['status'], 'Answered') === 0
+                        ? 'Answered'
+                        : 'Unanswered' ?></span>
+                </div>
 
                 <div class="content-actions">
                     <button
@@ -1822,7 +2132,10 @@ body[data-theme="dark"] .page-btn.active {
                 <!-- ANSWERS SECTION -->
                 <div class="answers-section">
 
-                    <h4>Answers</h4>
+                    <h4>
+                        Answers
+                        (<span data-answer-count><?= e((string)$question['answer_count']) ?></span>)
+                    </h4>
 
                     <?php
 
@@ -1965,13 +2278,17 @@ body[data-theme="dark"] .page-btn.active {
                                             class="reply-toggle"
                                             data-action="toggle-replies"
                                             aria-expanded="false"
+                                            aria-label="Show replies"
                                             aria-controls="reply-thread-<?= e($answer['id']) ?>"
                                         >
                                             Reply
                                             <span
                                                 class="reply-count"
-                                                data-reply-count
-                                            ><?= e($answer['reply_count']) ?></span>
+                                            >
+                                                <span data-reply-count><?= e($answer['reply_count']) ?></span>
+                                                Replies
+                                            </span>
+                                            <span class="reply-toggle-arrow" aria-hidden="true"></span>
                                         </button>
                                     </div>
 
@@ -2053,7 +2370,7 @@ body[data-theme="dark"] .page-btn.active {
 
                     <?php else: ?>
 
-                        <p class="answer-meta">
+                        <p class="answer-meta" data-empty-answers>
                             No answers yet. Be the first to answer!
                         </p>
 
@@ -2117,7 +2434,7 @@ body[data-theme="dark"] .page-btn.active {
                             Submit Answer
                         </button>
                         <p
-                            class="answer-meta"
+                            class="message answer-submit-feedback"
                             data-answer-validation-status
                             role="status"
                             aria-live="polite"
@@ -2291,10 +2608,140 @@ body[data-theme="dark"] .page-btn.active {
 <?php include __DIR__ . '/footer.php'; ?>
 
 <script>
+    const answerRepliesAvailable = <?= $answerRepliesAvailable ? 'true' : 'false' ?>;
+    const answerReplyFormAvailable = <?= $canAnswer ? 'true' : 'false' ?>;
+
+    function createReplySubmissionToken() {
+        if (
+            !window.crypto
+            || typeof window.crypto.getRandomValues !== 'function'
+        ) {
+            return null;
+        }
+
+        const bytes = new Uint8Array(32);
+        window.crypto.getRandomValues(bytes);
+        return Array.from(bytes, (byte) => byte.toString(16).padStart(2, '0')).join('');
+    }
+
+    function appendReplyControls(answerItem, answerData, answerForm) {
+        if (!answerRepliesAvailable) {
+            return;
+        }
+
+        const answerId = String(answerData.id);
+        const threadId = 'reply-thread-' + answerId;
+        const actions = document.createElement('div');
+        actions.className = 'answer-actions';
+
+        const toggle = document.createElement('button');
+        toggle.type = 'button';
+        toggle.className = 'reply-toggle';
+        toggle.dataset.action = 'toggle-replies';
+        toggle.setAttribute('aria-expanded', 'false');
+        toggle.setAttribute('aria-label', 'Show replies');
+        toggle.setAttribute('aria-controls', threadId);
+        toggle.append(document.createTextNode('Reply '));
+
+        const count = document.createElement('span');
+        count.className = 'reply-count';
+        const countValue = document.createElement('span');
+        countValue.dataset.replyCount = '';
+        countValue.textContent = '0';
+        count.append(countValue, document.createTextNode(' Replies'));
+
+        const arrow = document.createElement('span');
+        arrow.className = 'reply-toggle-arrow';
+        arrow.setAttribute('aria-hidden', 'true');
+        toggle.append(count, arrow);
+        actions.appendChild(toggle);
+        answerItem.appendChild(actions);
+
+        const thread = document.createElement('div');
+        thread.id = threadId;
+        thread.className = 'reply-thread';
+        thread.dataset.replyThread = '';
+        thread.hidden = true;
+
+        const loading = document.createElement('div');
+        loading.className = 'reply-loading';
+        loading.dataset.replyLoading = '';
+        loading.hidden = true;
+        loading.textContent = 'Loading replies...';
+
+        const list = document.createElement('div');
+        list.className = 'reply-list';
+        list.dataset.replyList = '';
+
+        const feedback = document.createElement('div');
+        feedback.className = 'reply-feedback';
+        feedback.dataset.replyFeedback = '';
+        feedback.setAttribute('role', 'status');
+        feedback.setAttribute('aria-live', 'polite');
+        thread.append(loading, list, feedback);
+
+        if (answerReplyFormAvailable && answerForm) {
+            const form = document.createElement('form');
+            form.method = 'POST';
+            form.action = 'answer-replies.php';
+            form.className = 'reply-form';
+            form.dataset.replyForm = '';
+
+            const csrf = answerForm.querySelector('input[name="csrf_token"]');
+            const submissionToken = createReplySubmissionToken();
+            if (csrf && submissionToken) {
+                [
+                    ['csrf_token', csrf.value],
+                    ['action', 'create'],
+                    ['answer_id', answerId],
+                    ['submission_token', submissionToken],
+                ].forEach(([name, value]) => {
+                    const input = document.createElement('input');
+                    input.type = 'hidden';
+                    input.name = name;
+                    input.value = value;
+                    form.appendChild(input);
+                });
+
+                const label = document.createElement('label');
+                label.htmlFor = 'reply-content-' + answerId;
+                label.textContent = 'Add a reply';
+
+                const textarea = document.createElement('textarea');
+                textarea.id = label.htmlFor;
+                textarea.name = 'content';
+                textarea.maxLength = 2000;
+                textarea.rows = 3;
+                textarea.placeholder = 'Write a helpful reply...';
+                textarea.required = true;
+
+                const submit = document.createElement('button');
+                submit.type = 'submit';
+                submit.textContent = 'Submit Reply';
+                form.append(label, textarea, submit);
+                thread.appendChild(form);
+            } else {
+                feedback.textContent =
+                    'Secure reply submission is unavailable in this browser.';
+                feedback.classList.add('is-error');
+            }
+        } else {
+            const signIn = document.createElement('p');
+            signIn.className = 'reply-sign-in';
+            const link = document.createElement('a');
+            link.href = 'login.php';
+            link.textContent = 'Sign in';
+            signIn.append(link, document.createTextNode(' to reply.'));
+            thread.appendChild(signIn);
+        }
+
+        answerItem.appendChild(thread);
+    }
+
     document.querySelectorAll('form.answer-form').forEach((form) => {
-        form.addEventListener('submit', (event) => {
+        form.addEventListener('submit', async (event) => {
+            event.preventDefault();
             if (form.dataset.submitting === 'true') {
-                event.preventDefault();
                 return;
             }
 
@@ -2303,12 +2750,108 @@ body[data-theme="dark"] .page-btn.active {
             const validationStatus = form.querySelector(
                 '[data-answer-validation-status]'
             );
-            if (submitButton) {
-                submitButton.disabled = true;
-                submitButton.textContent = 'Validating and submitting...';
-            }
-            if (validationStatus) {
+            const answerField = form.querySelector('[name="answer_text"]');
+            const tokenField = form.querySelector('[name="submission_token"]');
+            const originalButtonText = submitButton.textContent;
+            submitButton.disabled = true;
+            submitButton.textContent = 'Validating and submitting...';
+            validationStatus.hidden = false;
+            validationStatus.className = 'message answer-submit-feedback review';
+            validationStatus.textContent = 'Validating your answer...';
+
+            try {
+                const response = await fetch(form.action, {
+                    method: 'POST',
+                    body: new FormData(form),
+                    credentials: 'same-origin',
+                    headers: {
+                        'Accept': 'application/json',
+                        'X-Requested-With': 'XMLHttpRequest'
+                    }
+                });
+                const payload = await response.json();
+                if (typeof payload.submission_token === 'string') {
+                    tokenField.value = payload.submission_token;
+                }
                 validationStatus.hidden = false;
+                validationStatus.textContent = payload.message
+                    || 'Unable to submit your answer. Please try again.';
+                validationStatus.className = 'message answer-submit-feedback ' +
+                    (payload.result === 'approved' || payload.result === 'review'
+                        ? (payload.result === 'approved' ? 'success' : 'review')
+                        : 'error');
+
+                if (payload.ok && payload.result === 'approved' && payload.answer) {
+                    const answerSection = form.closest('.question-card')
+                        .querySelector('.answers-section');
+                    const answerData = payload.answer;
+                    const existingAnswer = answerSection.querySelector(
+                        '[data-answer-id="' + String(answerData.id) + '"]'
+                    );
+                    if (!existingAnswer) {
+                        const emptyMessage = answerSection.querySelector(
+                            '[data-empty-answers]'
+                        );
+                        if (emptyMessage) {
+                            emptyMessage.remove();
+                        }
+
+                        const answerItem = document.createElement('div');
+                        answerItem.className = 'answer-item';
+                        answerItem.dataset.answerId = String(answerData.id);
+                        const answerText = document.createElement('p');
+                        answerText.className = 'answer-search-text';
+                        answerText.textContent = answerData.text;
+                        answerText.style.whiteSpace = 'pre-line';
+                        const answerMeta = document.createElement('div');
+                        answerMeta.className = 'answer-meta';
+                        const author = answerData.author_name || 'Student #' + answerData.user_id;
+                        const department = answerData.author_department
+                            ? ' · ' + answerData.author_department
+                            : '';
+                        const date = new Date(
+                            String(answerData.created_at).replace(' ', 'T') + 'Z'
+                        );
+                        const displayDate = Number.isNaN(date.getTime())
+                            ? 'Just now'
+                            : date.toLocaleString();
+                        answerMeta.textContent = author + department + ' | ' + displayDate;
+                        answerItem.append(answerText, answerMeta);
+                        appendReplyControls(answerItem, answerData, form);
+                        const answerForm = answerSection.querySelector('form.answer-form');
+                        answerSection.insertBefore(answerItem, answerForm);
+
+                        const countElement = answerSection.querySelector('[data-answer-count]');
+                        if (countElement) {
+                            countElement.textContent = String(
+                                Number.parseInt(countElement.textContent || '0', 10) + 1
+                            );
+                        }
+                    }
+
+                    const statusElement = form.closest('.question-card')
+                        .querySelector('[data-question-status]');
+                    if (statusElement) {
+                        statusElement.textContent = 'Answered';
+                    }
+                }
+
+                if (payload.ok) {
+                    answerField.value = '';
+                } else if (response.status >= 500) {
+                    validationStatus.textContent =
+                        'Unable to save your answer due to a database error. Please try again.';
+                }
+            } catch (error) {
+                validationStatus.hidden = false;
+                validationStatus.className = 'message answer-submit-feedback error';
+                validationStatus.textContent =
+                    'Unable to submit your answer right now. Your text is preserved; please try again.';
+                console.error('Answer submission request failed.', error);
+            } finally {
+                form.dataset.submitting = 'false';
+                submitButton.disabled = false;
+                submitButton.textContent = originalButtonText;
             }
         });
     });
@@ -2347,21 +2890,27 @@ body[data-theme="dark"] .page-btn.active {
         reportFeedback.textContent = '';
     }
 
-    document.querySelectorAll('[data-report-content]').forEach((button) => {
-        button.addEventListener('click', () => {
-            const contentType = button.dataset.reportContent;
-            document.getElementById('reportContentType').value =
-                contentType;
-            document.getElementById('reportContentId').value =
-                button.dataset.reportId;
-            reportForm.hidden = false;
-            reportSuccessView.hidden = true;
-            reportTitle.textContent =
-                contentType === 'answer' ? 'Report Answer' : 'Report Question';
-            reportFeedback.hidden = true;
-            reportModal.classList.add('is-open');
-            document.getElementById('reportReason').focus();
-        });
+    const reportTitles = {
+        question: 'Report Question',
+        answer: 'Report Answer',
+        reply: 'Report Reply'
+    };
+
+    document.addEventListener('click', (event) => {
+        const button = event.target.closest('[data-report-content]');
+        if (!button) return;
+
+        const contentType = button.dataset.reportContent;
+        if (!Object.prototype.hasOwnProperty.call(reportTitles, contentType)) return;
+
+        document.getElementById('reportContentType').value = contentType;
+        document.getElementById('reportContentId').value = button.dataset.reportId;
+        reportForm.hidden = false;
+        reportSuccessView.hidden = true;
+        reportTitle.textContent = reportTitles[contentType];
+        reportFeedback.hidden = true;
+        reportModal.classList.add('is-open');
+        document.getElementById('reportReason').focus();
     });
 
     document.querySelectorAll('[data-report-close]').forEach((button) => {

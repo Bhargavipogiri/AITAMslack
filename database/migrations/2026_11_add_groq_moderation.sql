@@ -12,7 +12,7 @@ ALTER TABLE answers
 
 CREATE TABLE moderation_events (
     id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
-    content_type ENUM('question', 'answer') NOT NULL,
+    content_type ENUM('question', 'answer', 'reply') NOT NULL,
     content_id INT NOT NULL,
     event_type ENUM('AI', 'ADMIN') NOT NULL,
     ai_decision ENUM('APPROVED', 'REJECTED', 'REVIEW', 'FAILED') DEFAULT NULL,

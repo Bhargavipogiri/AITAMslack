@@ -9,6 +9,237 @@ if (PHP_SAPI !== 'cli') {
 require_once __DIR__ . '/../config/db.php';
 require_once __DIR__ . '/../includes/knowledge_retrieval.php';
 
+function resolveOfficialPdfTool(string $environmentName, string $binaryName): ?string
+{
+    $configured = getenv($environmentName);
+    if (
+        is_string($configured) &&
+        trim($configured) !== '' &&
+        is_file($configured) &&
+        is_executable($configured)
+    ) {
+        return $configured;
+    }
+
+    $path = getenv('PATH');
+    if (!is_string($path) || $path === '') {
+        return null;
+    }
+
+    $binaryNames = PHP_OS_FAMILY === 'Windows'
+        ? [$binaryName . '.exe', $binaryName . '.bat']
+        : [$binaryName];
+    foreach (explode(PATH_SEPARATOR, $path) as $directory) {
+        foreach ($binaryNames as $candidateName) {
+            $candidate = rtrim($directory, DIRECTORY_SEPARATOR) .
+                DIRECTORY_SEPARATOR . $candidateName;
+            if (is_file($candidate) && is_executable($candidate)) {
+                return $candidate;
+            }
+        }
+    }
+
+    return null;
+}
+
+function ensureCollegeSourceSearchIndex(PDO $pdo): void
+{
+    $existing = $pdo->query(
+        "SELECT 1 FROM sqlite_master
+         WHERE type = 'table' AND name = 'college_source_chunks_fts'
+         LIMIT 1"
+    )->fetchColumn() !== false;
+    try {
+        $pdo->exec(
+            "CREATE VIRTUAL TABLE IF NOT EXISTS college_source_chunks_fts
+             USING fts5(chunk_text, content='college_source_chunks', content_rowid='id')"
+        );
+        $pdo->exec(
+            "CREATE TRIGGER IF NOT EXISTS college_source_chunks_fts_insert
+             AFTER INSERT ON college_source_chunks BEGIN
+                 INSERT INTO college_source_chunks_fts(rowid, chunk_text)
+                 VALUES (new.id, new.chunk_text);
+             END"
+        );
+        $pdo->exec(
+            "CREATE TRIGGER IF NOT EXISTS college_source_chunks_fts_delete
+             AFTER DELETE ON college_source_chunks BEGIN
+                 INSERT INTO college_source_chunks_fts(
+                     college_source_chunks_fts, rowid, chunk_text
+                 ) VALUES ('delete', old.id, old.chunk_text);
+             END"
+        );
+        $pdo->exec(
+            "CREATE TRIGGER IF NOT EXISTS college_source_chunks_fts_update
+             AFTER UPDATE ON college_source_chunks BEGIN
+                 INSERT INTO college_source_chunks_fts(
+                     college_source_chunks_fts, rowid, chunk_text
+                 ) VALUES ('delete', old.id, old.chunk_text);
+                 INSERT INTO college_source_chunks_fts(rowid, chunk_text)
+                 VALUES (new.id, new.chunk_text);
+             END"
+        );
+        if (!$existing) {
+            $pdo->exec(
+                "INSERT INTO college_source_chunks_fts(college_source_chunks_fts)
+                 VALUES ('rebuild')"
+            );
+        }
+    } catch (PDOException $exception) {
+        error_log('AITAM full-text index unavailable; using SQLite keyword retrieval: ' .
+            $exception->getMessage());
+    }
+}
+
+function runOfficialPdfProcess(array $command, int $timeoutSeconds = 30): array
+{
+    $nullDevice = PHP_OS_FAMILY === 'Windows' ? 'NUL' : '/dev/null';
+    $process = proc_open(
+        $command,
+        [
+            0 => ['file', $nullDevice, 'r'],
+            1 => ['pipe', 'w'],
+            2 => ['pipe', 'w'],
+        ],
+        $pipes
+    );
+    if (!is_resource($process)) {
+        return ['ok' => false, 'error_code' => 'process_start_failed', 'output' => ''];
+    }
+
+    stream_set_blocking($pipes[1], false);
+    stream_set_blocking($pipes[2], false);
+    $output = '';
+    $errorOutput = '';
+    $deadline = microtime(true) + $timeoutSeconds;
+    $timedOut = false;
+    $processExitCode = null;
+
+    do {
+        $output .= (string)stream_get_contents($pipes[1]);
+        $errorOutput .= (string)stream_get_contents($pipes[2]);
+        $status = proc_get_status($process);
+        if (!$status['running']) {
+            $processExitCode = (int)$status['exitcode'];
+            break;
+        }
+        if (microtime(true) >= $deadline) {
+            $timedOut = true;
+            proc_terminate($process);
+            break;
+        }
+        usleep(100000);
+    } while (true);
+
+    $output .= (string)stream_get_contents($pipes[1]);
+    $errorOutput .= (string)stream_get_contents($pipes[2]);
+    fclose($pipes[1]);
+    fclose($pipes[2]);
+    $exitCode = proc_close($process);
+    if ($processExitCode !== null) {
+        $exitCode = $processExitCode;
+    }
+
+    if ($timedOut) {
+        return ['ok' => false, 'error_code' => 'process_timeout', 'output' => ''];
+    }
+    if ($exitCode !== 0) {
+        return [
+            'ok' => false,
+            'error_code' => 'process_failed',
+            'output' => '',
+            'diagnostic' => substr($errorOutput, 0, 300),
+        ];
+    }
+
+    return ['ok' => true, 'output' => substr($output, 0, 1024 * 1024)];
+}
+
+function extractOfficialPdfText(string $pdfPath): array
+{
+    $text = '';
+    $extractor = resolveOfficialPdfTool('PDFTOTEXT_PATH', 'pdftotext');
+    if ($extractor !== null) {
+        $extracted = runOfficialPdfProcess(
+            [$extractor, '-layout', '-nopgbrk', $pdfPath, '-'],
+            45
+        );
+        if (!empty($extracted['ok'])) {
+            $text = trim((string)$extracted['output']);
+        } else {
+            error_log(
+                'Official PDF text extraction failed: ' .
+                (string)($extracted['error_code'] ?? 'unknown')
+            );
+        }
+    }
+
+    $wordCount = preg_match_all('/[\p{L}\p{N}]{2,}/u', $text);
+    if (is_int($wordCount) && $wordCount >= 12) {
+        return ['ok' => true, 'text' => $text, 'extraction_method' => 'pdftotext'];
+    }
+
+    $renderer = resolveOfficialPdfTool('PDFTOPPM_PATH', 'pdftoppm');
+    $ocr = resolveOfficialPdfTool('TESSERACT_PATH', 'tesseract');
+    if ($renderer === null || $ocr === null) {
+        return [
+            'ok' => false,
+            'error_code' => $extractor === null
+                ? 'pdf_extractor_unavailable'
+                : 'pdf_ocr_unavailable',
+        ];
+    }
+
+    $imagePrefix = tempnam(sys_get_temp_dir(), 'aitam-pdf-page-');
+    if (!is_string($imagePrefix)) {
+        return ['ok' => false, 'error_code' => 'pdf_temporary_file_failed'];
+    }
+    unlink($imagePrefix);
+
+    try {
+        $rendered = runOfficialPdfProcess(
+            [$renderer, '-f', '1', '-l', '20', '-r', '144', '-png', $pdfPath, $imagePrefix],
+            60
+        );
+        if (empty($rendered['ok'])) {
+            return ['ok' => false, 'error_code' => 'pdf_ocr_render_failed'];
+        }
+
+        $pages = glob($imagePrefix . '-*.png') ?: [];
+        sort($pages, SORT_NATURAL);
+        if ($pages === []) {
+            return ['ok' => false, 'error_code' => 'pdf_ocr_render_failed'];
+        }
+
+        $ocrParts = [];
+        foreach ($pages as $page) {
+            $pageText = runOfficialPdfProcess(
+                [$ocr, $page, 'stdout', '-l', 'eng', '--psm', '6'],
+                15
+            );
+            if (!empty($pageText['ok']) && trim((string)$pageText['output']) !== '') {
+                $ocrParts[] = trim((string)$pageText['output']);
+            }
+            if (array_sum(array_map('strlen', $ocrParts)) > 1024 * 1024) {
+                break;
+            }
+        }
+        $text = trim(implode("\n\n", $ocrParts));
+        $wordCount = preg_match_all('/[\p{L}\p{N}]{2,}/u', $text);
+        if (!is_int($wordCount) || $wordCount < 12) {
+            return ['ok' => false, 'error_code' => 'pdf_text_unavailable'];
+        }
+
+        return ['ok' => true, 'text' => $text, 'extraction_method' => 'ocr'];
+    } finally {
+        foreach (glob($imagePrefix . '-*.png') ?: [] as $page) {
+            if (is_file($page)) {
+                unlink($page);
+            }
+        }
+    }
+}
+
 if (!function_exists('curl_init')) {
     fwrite(STDERR, "PHP cURL is required to refresh official college sources.\n");
     exit(1);
@@ -29,7 +260,7 @@ function fetchOfficialCollegeSource(string $url): array
         CURLOPT_PROTOCOLS => CURLPROTO_HTTPS,
         CURLOPT_SSL_VERIFYPEER => true,
         CURLOPT_SSL_VERIFYHOST => 2,
-        CURLOPT_MAXFILESIZE => 4 * 1024 * 1024,
+        CURLOPT_MAXFILESIZE => 20 * 1024 * 1024,
         CURLOPT_FILETIME => true,
         CURLOPT_USERAGENT => 'AITAM-SLACK official-source indexer',
     ]);
@@ -52,25 +283,12 @@ function fetchOfficialCollegeSource(string $url): array
     if ($status < 200 || $status >= 300) {
         return ['ok' => false, 'error_code' => 'http_' . $status];
     }
-    if (str_contains($contentType, 'pdf')) {
-        $extractor = getenv('PDFTOTEXT_PATH');
-        if (
-            !is_string($extractor) ||
-            trim($extractor) === '' ||
-            !is_file($extractor) ||
-            !is_executable($extractor) ||
-            !function_exists('proc_open')
-        ) {
-            return ['ok' => false, 'error_code' => 'pdf_extractor_unavailable'];
+    if (str_contains($contentType, 'pdf') || str_starts_with($body, '%PDF-')) {
+        if (!function_exists('proc_open')) {
+            return ['ok' => false, 'error_code' => 'pdf_process_unavailable'];
         }
-
         $pdfPath = tempnam(sys_get_temp_dir(), 'aitam-source-');
         if (!is_string($pdfPath)) {
-            return ['ok' => false, 'error_code' => 'pdf_temporary_file_failed'];
-        }
-        $textPath = tempnam(sys_get_temp_dir(), 'aitam-text-');
-        if (!is_string($textPath)) {
-            unlink($pdfPath);
             return ['ok' => false, 'error_code' => 'pdf_temporary_file_failed'];
         }
 
@@ -79,53 +297,20 @@ function fetchOfficialCollegeSource(string $url): array
                 return ['ok' => false, 'error_code' => 'pdf_temporary_file_failed'];
             }
 
-            $nullDevice = PHP_OS_FAMILY === 'Windows' ? 'NUL' : '/dev/null';
-            $process = proc_open(
-                [
-                    $extractor,
-                    '-layout',
-                    '-nopgbrk',
-                    $pdfPath,
-                    $textPath,
-                ],
-                [
-                    0 => ['file', $nullDevice, 'r'],
-                    1 => ['file', $nullDevice, 'w'],
-                    2 => ['pipe', 'w'],
-                ],
-                $pipes
-            );
-            if (!is_resource($process)) {
-                return ['ok' => false, 'error_code' => 'pdf_extraction_failed'];
-            }
-
-            $errorOutput = stream_get_contents($pipes[2]);
-            fclose($pipes[2]);
-            $processStatus = proc_close($process);
-            $textSize = filesize($textPath);
-            if (
-                $processStatus !== 0 ||
-                !is_int($textSize) ||
-                $textSize < 1 ||
-                $textSize > 1024 * 1024
-            ) {
-                error_log(
-                    'PDF extraction failed for an official source: ' .
-                    substr((string)$errorOutput, 0, 300)
-                );
-                return ['ok' => false, 'error_code' => 'pdf_extraction_failed'];
-            }
-
-            $text = file_get_contents($textPath);
-            if (!is_string($text) || trim($text) === '') {
-                return ['ok' => false, 'error_code' => 'pdf_has_no_extractable_text'];
+            $extracted = extractOfficialPdfText($pdfPath);
+            if (empty($extracted['ok'])) {
+                return [
+                    'ok' => false,
+                    'error_code' => (string)($extracted['error_code'] ?? 'pdf_extraction_failed'),
+                ];
             }
 
             return [
                 'ok' => true,
                 'title' => basename((string)parse_url($url, PHP_URL_PATH)),
-                'text' => trim($text),
+                'text' => (string)$extracted['text'],
                 'links' => [],
+                'extraction_method' => $extracted['extraction_method'],
                 'last_modified' => is_int($lastModified) &&
                     $lastModified >= 946684800 &&
                     $lastModified <= time()
@@ -135,9 +320,6 @@ function fetchOfficialCollegeSource(string $url): array
         } finally {
             if (is_file($pdfPath)) {
                 unlink($pdfPath);
-            }
-            if (is_file($textPath)) {
-                unlink($textPath);
             }
         }
     }
@@ -295,6 +477,8 @@ if ($sources === []) {
     fwrite(STDERR, "No permitted official source URLs were found in knowledge files.\n");
     exit(1);
 }
+
+ensureCollegeSourceSearchIndex($pdo);
 
 $upsert = $pdo->prepare(
     'INSERT INTO college_source_documents

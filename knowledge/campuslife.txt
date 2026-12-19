@@ -143,7 +143,26 @@ Relevant topics include:
 IMPORTANT:
 Do not assume hostel fees, room availability, food timings, rules, facilities or admission procedures. These details may change and must be checked against the latest official hostel information.
 
-## 7. CAMPUS INFRASTRUCTURE AND FACILITIES
+## 7. VERIFIED CAMPUS PLACE NAMES
+
+AITAM campus place-name references include:
+- Central Library
+- Digital Library
+- Sri Vijaya Ganapathi Temple
+- Canteen and cafeteria areas
+- Boys' hostel
+- Girls' hostel
+- Administrative office
+- Principal's office
+- CSE, EEE and ECE blocks
+- Seminar halls
+- Auditorium
+- Playground
+- Parking areas
+
+The Sri Vijaya Ganapathi Temple is a campus place name reported for AITAM. The exact directions or location should be verified through current official campus information if precise navigation is requested; do not invent directions.
+
+## 8. CAMPUS INFRASTRUCTURE AND FACILITIES
 
 Questions about the physical infrastructure and common facilities of AITAM belong to Campus Life.
 

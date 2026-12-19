@@ -4,6 +4,7 @@ declare(strict_types=1);
 define('BOOTSTRAP_API_REQUEST', true);
 require_once __DIR__ . '/includes/bootstrap.php';
 require_once __DIR__ . '/includes/ai_validation.php';
+require_once __DIR__ . '/includes/reply_helpers.php';
 
 header('Content-Type: application/json; charset=utf-8');
 
@@ -58,6 +59,18 @@ function replyLength(string $content): int
     return function_exists('mb_strlen')
         ? mb_strlen($content, 'UTF-8')
         : strlen($content);
+}
+
+function replyIsSubmissionTokenUniqueViolation(PDOException $exception): bool
+{
+    $driverCode = (int)($exception->errorInfo[1] ?? 0);
+    $message = strtolower($exception->getMessage());
+
+    return ($driverCode === 1062)
+        || (
+            $driverCode === 19
+            && str_contains($message, 'answer_replies.submission_token')
+        );
 }
 
 /*
@@ -230,91 +243,6 @@ function replySubmittedPayload(
     }
 
     return $payload;
-}
-
-/*
-|--------------------------------------------------------------------------
-| Soft delete helper
-|--------------------------------------------------------------------------
-| Root reply deletion:
-|   Soft-deletes the root and all its nested sub-replies.
-|
-| Sub-reply deletion:
-|   Soft-deletes only the selected sub-reply.
-|
-| All records remain in the database.
-|--------------------------------------------------------------------------
-*/
-
-function softDeleteReply(PDO $pdo, int $replyId, bool $deleteDescendants = false): bool
-{
-    $replyIds = [$replyId];
-
-    /*
-     * If the selected reply is a root reply, find every descendant.
-     * This supports multiple levels of nested replies.
-     */
-    if ($deleteDescendants) {
-        $visited = [$replyId => true];
-        $queue = [$replyId];
-
-        $childrenStatement = $pdo->prepare(
-            'SELECT id
-             FROM answer_replies
-             WHERE parent_id = :parent_id
-               AND answer_id = (
-                   SELECT answer_id
-                   FROM answer_replies
-                   WHERE id = :reply_id
-                   LIMIT 1
-               )'
-        );
-
-        while ($queue !== []) {
-            $parentId = array_shift($queue);
-
-            $childrenStatement->execute([
-                ':parent_id' => $parentId,
-                ':reply_id' => $replyId,
-            ]);
-
-            $children = $childrenStatement->fetchAll(PDO::FETCH_COLUMN);
-
-            foreach ($children as $childId) {
-                $childId = (int)$childId;
-
-                if ($childId > 0 && !isset($visited[$childId])) {
-                    $visited[$childId] = true;
-                    $replyIds[] = $childId;
-                    $queue[] = $childId;
-                }
-            }
-        }
-    }
-
-    /*
-     * Build a safe parameterized UPDATE query.
-     * No DELETE query is executed.
-     */
-    $placeholders = [];
-    $parameters = [];
-
-    foreach ($replyIds as $index => $id) {
-        $placeholder = ':reply_id_' . $index;
-        $placeholders[] = $placeholder;
-        $parameters[$placeholder] = $id;
-    }
-
-    $sql = 'UPDATE answer_replies
-            SET deleted_at = COALESCE(deleted_at, NOW()),
-                publication_status = \'REJECTED\'
-            WHERE id IN (' . implode(', ', $placeholders) . ')
-              AND deleted_at IS NULL';
-
-    $statement = $pdo->prepare($sql);
-    $statement->execute($parameters);
-
-    return $statement->rowCount() > 0;
 }
 
 /*
@@ -568,17 +496,9 @@ try {
             ], 403);
         }
 
-        /*
-         * parent_id IS NULL means this is a root reply.
-         * Root: delete the complete thread.
-         * Sub-reply: delete only the selected sub-reply.
-         */
-        $isRootReply = $reply['parent_id'] === null;
-
         $deleted = softDeleteReply(
             db(),
             (int)$replyId,
-            $isRootReply
         );
 
         if (!$deleted) {
@@ -849,16 +769,28 @@ try {
     |--------------------------------------------------------------------------
     */
 
-    $replyValidation = validateCollegeReply(
-        (int)$currentUserId,
-        (string)$answer['category'],
-        (string)$answer['question_title'],
-        (string)$answer['question_description'],
-        (string)$answer['answer_text'],
-        $content,
-        $parentReplyText,
-        $conversationContext
-    );
+    try {
+        $replyValidation = validateCollegeReply(
+            (int)$currentUserId,
+            (string)$answer['category'],
+            (string)$answer['question_title'],
+            (string)$answer['question_description'],
+            (string)$answer['answer_text'],
+            $content,
+            $parentReplyText,
+            $conversationContext
+        );
+    } catch (Throwable $validationError) {
+        error_log(
+            'Reply AI validation exception: ' .
+            get_class($validationError) . ' (' .
+            $validationError->getCode() . ')'
+        );
+        replyJsonResponse([
+            'ok' => false,
+            'error' => 'AI reply validation is temporarily unavailable. Your reply was not saved; please try again.',
+        ], 503);
+    }
 
     if (($replyValidation['result'] ?? '') === 'API_ERROR') {
         replyJsonResponse([
@@ -871,9 +803,18 @@ try {
     }
 
     if (($replyValidation['result'] ?? '') !== 'ACCEPT') {
+        $replyType = (string)($replyValidation['reply_type'] ?? '');
+        $rejectionMessage = in_array(
+            $replyType,
+            ['SPAM', 'ABUSIVE', 'MALICIOUS'],
+            true
+        )
+            ? 'Your reply was rejected because it violates community guidelines.'
+            : 'Your reply is not relevant to this discussion. Please enter a relevant reply.';
+
         replyJsonResponse([
             'ok' => false,
-            'error' => 'Your reply is not relevant to this discussion. Please enter a relevant reply.',
+            'error' => $rejectionMessage,
         ], 422);
     }
 
@@ -952,10 +893,7 @@ try {
 
         } catch (PDOException $ex) {
 
-            $isDuplicateKey = (string)$ex->getCode() === '23000'
-                && (int)($ex->errorInfo[1] ?? 0) === 1062;
-
-            if (!$isDuplicateKey) {
+            if (!replyIsSubmissionTokenUniqueViolation($ex)) {
                 throw $ex;
             }
 
@@ -1004,7 +942,8 @@ try {
         $updateStatement = db()->prepare(
             'UPDATE answer_replies
              SET content = :content,
-                 publication_status = :publication_status
+                 publication_status = :publication_status,
+                 updated_at = NOW()
              WHERE id = :id'
         );
 
@@ -1026,6 +965,25 @@ try {
     $nextSubmissionToken = $action === 'create'
         ? bin2hex(random_bytes(32))
         : null;
+
+    recordModerationEvent(
+        db(),
+        'reply',
+        $savedReplyId,
+        'AI',
+        $publicationStatus,
+        [
+            'ok' => true,
+            'api_status' => (string)($replyValidation['api_status'] ?? 'ok'),
+            'model' => $replyValidation['model'] ?? null,
+            'moderation' => [
+                'decision' => 'APPROVED',
+                'reason' => (string)($replyValidation['reason'] ?? ''),
+                'category' => (string)$answer['category'],
+                'violations' => [],
+            ],
+        ]
+    );
 
     $savedPayload = replySubmittedPayload(
         db(),

@@ -22,11 +22,15 @@ function redirect(string $location): void
     exit;
 }
 
-function require_login(): array
+function require_login(string $returnTo = ''): array
 {
     $userId = $GLOBALS['active_user_id'] ?? null;
     if (!is_int($userId) || $userId < 1) {
-        redirect('login.php');
+        $loginUrl = 'login.php';
+        if ($returnTo === 'ask-question.php') {
+            $loginUrl .= '?return_to=ask-question.php';
+        }
+        redirect($loginUrl);
     }
 
     return ['user_id' => $userId];

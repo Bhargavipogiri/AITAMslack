@@ -4,6 +4,7 @@
 
 /vendor/
 /node_modules/
+/backups/
 *.log
 /config/mail_config.php
 /config/apps_script_mail.php

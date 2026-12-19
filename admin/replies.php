@@ -1,6 +1,8 @@
 <?php
 require_once __DIR__ . '/includes/auth.php';
 require_admin();
+require_once dirname(__DIR__) . '/includes/ai_helpers.php';
+require_once dirname(__DIR__) . '/includes/reply_helpers.php';
 
 function e(mixed $value): string
 {
@@ -42,7 +44,17 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         FILTER_VALIDATE_INT,
         ['options' => ['min_range' => 1]]
     );
-    $action = $_POST['action'] ?? '';
+    $reportId = filter_var(
+        $_POST['report_id'] ?? null,
+        FILTER_VALIDATE_INT,
+        ['options' => ['min_range' => 1]]
+    );
+    $action = is_string($_POST['action'] ?? null)
+        ? $_POST['action']
+        : '';
+    $adminNote = is_string($_POST['admin_note'] ?? null)
+        ? trim($_POST['admin_note'])
+        : '';
     $submittedCsrf = is_string($_POST['csrf_token'] ?? null)
         ? $_POST['csrf_token']
         : null;
@@ -50,6 +62,90 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     if (!admin_csrf_verify($submittedCsrf)) {
         $_SESSION['flash_message'] =
             'Your session expired. Refresh and try again.';
+    } elseif (in_array($action, ['dismiss_report', 'hide_reported_reply'], true)) {
+        if ($reportId === false || mb_strlen($adminNote) > 2000) {
+            $_SESSION['flash_message'] = 'Invalid reply report details.';
+        } else {
+            try {
+                $pdo->beginTransaction();
+                $reportLookup = $pdo->prepare(
+                    'SELECT
+                        rr.reply_id,
+                        rr.report_status,
+                        r.publication_status,
+                        r.deleted_at
+                     FROM reported_replies rr
+                     INNER JOIN answer_replies r ON r.id = rr.reply_id
+                     WHERE rr.id = :id
+                     FOR UPDATE'
+                );
+                $reportLookup->execute([':id' => (int)$reportId]);
+                $report = $reportLookup->fetch(PDO::FETCH_ASSOC);
+                if (
+                    !$report
+                    || !in_array(
+                        $report['report_status'],
+                        ['pending', 'under_review'],
+                        true
+                    )
+                ) {
+                    throw new RuntimeException('This reply report is no longer pending.');
+                }
+
+                $replyId = (int)$report['reply_id'];
+                $publicationStatus = (string)$report['publication_status'];
+                if ($action === 'hide_reported_reply') {
+                    if (
+                        $report['deleted_at'] === null
+                        && !softDeleteReply($pdo, $replyId)
+                    ) {
+                        throw new RuntimeException('The reported reply could not be hidden.');
+                    }
+                    $publicationStatus = 'REJECTED';
+                }
+
+                $reportStatus = $action === 'dismiss_report'
+                    ? 'dismissed'
+                    : 'resolved';
+                $updateReport = $pdo->prepare(
+                    'UPDATE reported_replies
+                     SET report_status = :status,
+                         admin_note = :admin_note,
+                         reviewed_at = NOW()
+                     WHERE id = :id
+                       AND report_status IN (\'pending\', \'under_review\')'
+                );
+                $updateReport->execute([
+                    ':status' => $reportStatus,
+                    ':admin_note' => $adminNote !== '' ? $adminNote : null,
+                    ':id' => (int)$reportId,
+                ]);
+                if ($updateReport->rowCount() !== 1) {
+                    throw new RuntimeException('Reply report status was not updated.');
+                }
+
+                recordModerationEvent(
+                    $pdo,
+                    'reply',
+                    $replyId,
+                    'ADMIN',
+                    $publicationStatus,
+                    [],
+                    (int)$_SESSION['admin_id'],
+                    $action === 'dismiss_report' ? 'DISMISSED' : 'REJECTED'
+                );
+                $pdo->commit();
+                $_SESSION['flash_message'] = $action === 'dismiss_report'
+                    ? 'Reply report dismissed.'
+                    : 'Reported reply hidden and report resolved.';
+            } catch (Throwable $ex) {
+                if ($pdo->inTransaction()) {
+                    $pdo->rollBack();
+                }
+                error_log('Reply report review failed: ' . $ex->getMessage());
+                $_SESSION['flash_message'] = 'Unable to update the reply report.';
+            }
+        }
     } elseif (
         $replyId === false
         || !in_array($action, ['approve', 'reject', 'delete', 'restore'], true)
@@ -101,12 +197,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 );
                 $publicationStatus = 'REJECTED';
             } elseif ($action === 'delete') {
-                $update = $pdo->prepare(
-                    'UPDATE answer_replies
-                     SET publication_status = \'REJECTED\',
-                         deleted_at = NOW()
-                     WHERE id = :id'
-                );
+                if (!softDeleteReply($pdo, (int)$replyId)) {
+                    throw new RuntimeException('The reply thread could not be hidden.');
+                }
+                $update = null;
                 $publicationStatus = 'REJECTED';
             } else {
                 $update = $pdo->prepare(
@@ -119,46 +213,29 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 $publicationStatus = 'REJECTED';
             }
 
-            $update->execute([':id' => (int)$replyId]);
-
-            if ($update->rowCount() !== 1) {
-                throw new RuntimeException('Reply status was not changed.');
+            if ($update !== null) {
+                $update->execute([':id' => (int)$replyId]);
+                if ($update->rowCount() !== 1) {
+                    throw new RuntimeException('Reply status was not changed.');
+                }
             }
 
-            $activityAction = [
-                'approve' => ['approved', 'Administrator approved a reply', 'APPROVED'],
-                'reject' => ['hidden', 'Administrator hid a reply', 'REJECTED'],
-                'delete' => ['deleted', 'Administrator removed a reply', 'REJECTED'],
-                'restore' => ['restored', 'Administrator restored a reply', 'REJECTED']
+            $adminDecision = [
+                'approve' => 'APPROVED',
+                'reject' => 'REJECTED',
+                'delete' => 'DELETED',
+                'restore' => 'RESTORED',
             ][$action];
-            $activity = $pdo->prepare(
-                'INSERT INTO admin_activity_logs
-                    (admin_id, module, action_type, target_id, description, old_values, new_values, ip_address)
-                 VALUES
-                    (:admin_id, :module, :action_type, :target_id, :description, :old_values, :new_values, :ip_address)'
+            recordModerationEvent(
+                $pdo,
+                'reply',
+                (int)$replyId,
+                'ADMIN',
+                $publicationStatus,
+                [],
+                (int)$_SESSION['admin_id'],
+                $adminDecision
             );
-            $activity->execute([
-                ':admin_id' => (int)$_SESSION['admin_id'],
-                ':module' => 'replies',
-                ':action_type' => $activityAction[0],
-                ':target_id' => (int)$replyId,
-                ':description' => $activityAction[1],
-                ':old_values' => json_encode(
-                    [
-                        'publication_status' => $reply['publication_status'],
-                        'is_deleted' => $reply['deleted_at'] !== null
-                    ],
-                    JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE
-                ),
-                ':new_values' => json_encode(
-                    [
-                        'publication_status' => $publicationStatus,
-                        'is_deleted' => $action === 'delete'
-                    ],
-                    JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE
-                ),
-                ':ip_address' => $_SERVER['REMOTE_ADDR'] ?? null
-            ]);
 
             $pdo->commit();
             $_SESSION['flash_message'] = match ($action) {
@@ -224,17 +301,55 @@ $statement = $pdo->prepare(
         u.full_name AS author_name,
         u.role AS author_role,
         a.answer_text,
-        q.question_title
+        q.question_title,
+        ai.ai_decision AS validation_decision,
+        ai.ai_reason AS validation_reason,
+        ai.api_status AS validation_api_status
      FROM answer_replies r
      JOIN users u ON u.user_id = r.user_id
      JOIN answers a ON a.id = r.answer_id
      JOIN questions q ON q.id = a.question_id
+     LEFT JOIN moderation_events ai
+        ON ai.id = (
+            SELECT MAX(me.id)
+            FROM moderation_events me
+            WHERE me.content_type = 'reply'
+              AND me.content_id = r.id
+              AND me.event_type = 'AI'
+        )
      $whereSql
      ORDER BY r.created_at DESC, r.id DESC
      LIMIT $perPage OFFSET $offset"
 );
 $statement->execute($params);
 $replies = $statement->fetchAll(PDO::FETCH_ASSOC);
+
+$reportedRepliesStatement = $pdo->query(
+    "SELECT
+        rr.id AS report_id,
+        rr.reply_id,
+        rr.reported_by,
+        rr.reason,
+        rr.report_description,
+        rr.reported_at,
+        r.parent_id,
+        r.content,
+        r.publication_status,
+        a.answer_text,
+        q.question_title,
+        reporter.full_name AS reporter_name,
+        author.full_name AS author_name
+     FROM reported_replies rr
+     INNER JOIN answer_replies r ON r.id = rr.reply_id
+     INNER JOIN answers a ON a.id = r.answer_id
+     INNER JOIN questions q ON q.id = a.question_id
+     LEFT JOIN users reporter ON reporter.user_id = rr.reported_by
+     LEFT JOIN users author ON author.user_id = r.user_id
+     WHERE rr.report_status IN ('pending', 'under_review')
+     ORDER BY rr.reported_at DESC, rr.id DESC
+     LIMIT 50"
+);
+$pendingReplyReports = $reportedRepliesStatement->fetchAll(PDO::FETCH_ASSOC);
 ?>
 
 <!DOCTYPE html>
@@ -276,6 +391,78 @@ $replies = $statement->fetchAll(PDO::FETCH_ASSOC);
             <div class="alert alert-info"><?= e($message) ?></div>
         <?php endif; ?>
 
+        <section class="mb-4">
+            <h3>Pending reply reports (<?= e(count($pendingReplyReports)) ?>)</h3>
+            <?php if ($pendingReplyReports === []): ?>
+                <p>No pending reply reports.</p>
+            <?php else: ?>
+                <div class="table-responsive">
+                    <table class="table table-striped align-middle">
+                        <thead>
+                        <tr>
+                            <th>Reported reply</th>
+                            <th>Report</th>
+                            <th>Reporter</th>
+                            <th>Actions</th>
+                        </tr>
+                        </thead>
+                        <tbody>
+                        <?php foreach ($pendingReplyReports as $report): ?>
+                            <tr>
+                                <td class="text-break" style="max-width: 380px">
+                                    <strong><?= e($report['author_name'] ?? 'User') ?></strong>
+                                    <div><?= e($report['content']) ?></div>
+                                    <?php if ($report['parent_id'] !== null): ?>
+                                        <div class="small text-muted">
+                                            Nested under reply #<?= e($report['parent_id']) ?>
+                                        </div>
+                                    <?php endif; ?>
+                                    <div class="small text-muted">
+                                        <?= e($report['question_title']) ?>
+                                    </div>
+                                </td>
+                                <td class="text-break" style="max-width: 280px">
+                                    <strong><?= e($report['reason']) ?></strong>
+                                    <div><?= e($report['report_description']) ?></div>
+                                    <div class="small text-muted">
+                                        <?= e($report['reported_at']) ?>
+                                    </div>
+                                </td>
+                                <td><?= e($report['reporter_name'] ?? 'User') ?></td>
+                                <td>
+                                    <form method="POST" class="d-grid gap-2">
+                                        <input type="hidden" name="csrf_token" value="<?= e($csrfToken) ?>">
+                                        <input type="hidden" name="report_id" value="<?= e($report['report_id']) ?>">
+                                        <textarea
+                                            name="admin_note"
+                                            maxlength="2000"
+                                            class="form-control"
+                                            rows="2"
+                                            aria-label="Administrator note"
+                                            placeholder="Optional moderator note"
+                                        ></textarea>
+                                        <button
+                                            type="submit"
+                                            name="action"
+                                            value="hide_reported_reply"
+                                            class="btn btn-sm btn-danger"
+                                        >Hide reply and resolve</button>
+                                        <button
+                                            type="submit"
+                                            name="action"
+                                            value="dismiss_report"
+                                            class="btn btn-sm btn-secondary"
+                                        >Dismiss report</button>
+                                    </form>
+                                </td>
+                            </tr>
+                        <?php endforeach; ?>
+                        </tbody>
+                    </table>
+                </div>
+            <?php endif; ?>
+        </section>
+
         <form method="GET" class="d-flex gap-2 mb-4">
             <select name="status" class="form-select" style="max-width: 240px">
                 <?php foreach ($allowedStatuses as $option): ?>
@@ -299,13 +486,14 @@ $replies = $statement->fetchAll(PDO::FETCH_ASSOC);
                     <th>Answer / Question</th>
                     <th>Author</th>
                     <th>Status</th>
+                    <th>AI validation</th>
                     <th>Actions</th>
                 </tr>
                 </thead>
                 <tbody>
                 <?php if ($replies === []): ?>
                     <tr>
-                        <td colspan="5" class="text-center">
+                        <td colspan="6" class="text-center">
                             No replies found.
                         </td>
                     </tr>
@@ -339,6 +527,17 @@ $replies = $statement->fetchAll(PDO::FETCH_ASSOC);
                                     <span class="badge text-bg-info">
                                         <?= e($reply['publication_status']) ?>
                                     </span>
+                                <?php endif; ?>
+                            </td>
+                            <td class="text-break" style="max-width: 260px">
+                                <?= e($reply['validation_decision'] ?? 'Not recorded') ?>
+                                <?php if (is_string($reply['validation_api_status'] ?? null)): ?>
+                                    <div class="small text-muted">
+                                        <?= e($reply['validation_api_status']) ?>
+                                    </div>
+                                <?php endif; ?>
+                                <?php if (is_string($reply['validation_reason'] ?? null)): ?>
+                                    <div><?= e($reply['validation_reason']) ?></div>
                                 <?php endif; ?>
                             </td>
                             <td>
@@ -398,7 +597,7 @@ $replies = $statement->fetchAll(PDO::FETCH_ASSOC);
                                             value="delete"
                                             class="btn btn-sm btn-danger"
                                             data-confirm-title="Confirm reply deletion"
-                                            data-confirm-message="Delete this reply permanently?"
+                                            data-confirm-message="Hide this reply and its nested replies? Existing records will be preserved."
                                             data-confirm-button="Delete Reply"
                                             data-confirm-variant="btn-danger"
                                         >

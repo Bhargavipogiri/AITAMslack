@@ -157,8 +157,8 @@ function groqClientTimeouts(): array
     );
 
     return [
-        'timeout' => $timeout === false ? 25 : $timeout,
-        'connect_timeout' => $connectTimeout === false ? 8 : $connectTimeout,
+        'timeout' => $timeout === false ? 12 : $timeout,
+        'connect_timeout' => $connectTimeout === false ? 5 : $connectTimeout,
     ];
 }
 
@@ -430,7 +430,6 @@ function groqClientRotationStart(array $keys): int
     static $cursors = [];
     $cursor = (int)($cursors[$fingerprint] ?? 0);
     $cursors[$fingerprint] = ($cursor + 1) % count($keys);
-
     return $cursor % count($keys);
 }
 
@@ -541,9 +540,13 @@ function groqClientRequest(
     $transportName = $transport !== null
         ? 'custom'
         : (function_exists('curl_init') ? 'curl' : 'php_stream');
-    $deadline = $overallDeadline ?? microtime(true) + $timeouts['timeout'];
+    $deadline = $overallDeadline ?? microtime(true) + min(
+        30,
+        $timeouts['timeout'] * max(1, count($keys))
+    );
     $lastStatus = 'invalid_api_key';
-    $rateLimitRetryUsed = false;
+    $rateLimitedCount = 0;
+    $maxRetryAfterSeconds = null;
     $attemptCount = 0;
     $lastSlot = 0;
     $lastHttpStatus = 0;
@@ -655,14 +658,7 @@ function groqClientRequest(
                     null,
                     $transportName
                 );
-                return [
-                    'ok' => false,
-                    'api_status' => $lastStatus,
-                    'attempt_count' => $attemptCount,
-                    'failover_attempted' => $attemptCount > 1,
-                    'http_status' => $httpStatus,
-                    'request_duration_ms' => (int)round((microtime(true) - $requestStarted) * 1000),
-                ];
+                continue;
             }
 
             groqClientLogDiagnostic(
@@ -711,16 +707,14 @@ function groqClientRequest(
             continue;
         }
         if ($httpStatus === 429) {
-            if ($retryAfterSeconds !== null) {
-                if ($transport === null) {
-                    groqSetProviderCooldown(max(30, $retryAfterSeconds));
-                }
-                break;
+            $rateLimitedCount++;
+            if (
+                $retryAfterSeconds !== null &&
+                ($maxRetryAfterSeconds === null ||
+                    $retryAfterSeconds > $maxRetryAfterSeconds)
+            ) {
+                $maxRetryAfterSeconds = $retryAfterSeconds;
             }
-            if ($rateLimitRetryUsed) {
-                break;
-            }
-            $rateLimitRetryUsed = true;
             continue;
         }
         if ($httpStatus >= 500 || $httpStatus === 404) {
@@ -737,6 +731,19 @@ function groqClientRequest(
             'request_duration_ms' => (int)round((microtime(true) - $requestStarted) * 1000),
             'retry_after_seconds' => $lastRetryAfterSeconds,
         ];
+    }
+
+    if ($rateLimitedCount > 0) {
+        $lastStatus = 'rate_limited';
+        $lastRetryAfterSeconds = $maxRetryAfterSeconds;
+        if (
+            $transport === null &&
+            $method === 'POST' &&
+            $rateLimitedCount === count($keys) &&
+            $maxRetryAfterSeconds !== null
+        ) {
+            groqSetProviderCooldown(max(30, $maxRetryAfterSeconds));
+        }
     }
 
     groqClientLogDiagnostic(
@@ -833,7 +840,7 @@ function groqClientModelIsAvailable(
         $models = $response['data']['data'] ?? null;
         if (!is_array($models)) {
             $lastStatus = 'invalid_model_list';
-            break;
+            continue;
         }
 
         $lastStatus = 'model_unavailable';

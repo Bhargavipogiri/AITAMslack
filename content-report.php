@@ -58,7 +58,7 @@ $allowedReasons = [
 ];
 
 if (
-    !in_array($contentType, ['question', 'answer'], true)
+    !in_array($contentType, ['question', 'answer', 'reply'], true)
     || $contentId === false
     || !in_array($reason, $allowedReasons, true)
 ) {
@@ -84,12 +84,26 @@ try {
              WHERE id = :id AND publication_status = 'APPROVED'
              LIMIT 1 FOR UPDATE"
         );
-    } else {
+    } elseif ($contentType === 'answer') {
         $contentStmt = db()->prepare(
             "SELECT a.id
              FROM answers a
              INNER JOIN questions q ON q.id = a.question_id
              WHERE a.id = :id
+               AND a.publication_status = 'APPROVED'
+               AND q.publication_status = 'APPROVED'
+             LIMIT 1
+             FOR UPDATE"
+        );
+    } else {
+        $contentStmt = db()->prepare(
+            "SELECT r.id
+             FROM answer_replies r
+             INNER JOIN answers a ON a.id = r.answer_id
+             INNER JOIN questions q ON q.id = a.question_id
+             WHERE r.id = :id
+               AND r.publication_status = 'APPROVED'
+               AND r.deleted_at IS NULL
                AND a.publication_status = 'APPROVED'
                AND q.publication_status = 'APPROVED'
              LIMIT 1
@@ -103,8 +117,12 @@ try {
         reportJson(['ok' => false, 'error' => 'The reported content no longer exists.'], 404);
     }
 
-    $table = $contentType === 'question' ? 'reported_questions' : 'reported_answers';
-    $targetColumn = $contentType === 'question' ? 'question_id' : 'answer_id';
+    $reportTarget = [
+        'question' => ['reported_questions', 'question_id'],
+        'answer' => ['reported_answers', 'answer_id'],
+        'reply' => ['reported_replies', 'reply_id'],
+    ][$contentType];
+    [$table, $targetColumn] = $reportTarget;
     $duplicateStmt = db()->prepare(
         "SELECT id FROM {$table}
          WHERE {$targetColumn} = :content_id AND reported_by = :user_id
@@ -125,10 +143,16 @@ try {
              (question_id, reported_by, reason, report_description, report_status, reported_at)
              VALUES (:content_id, :user_id, :reason, :description, 'pending', NOW())"
         );
-    } else {
+    } elseif ($contentType === 'answer') {
         $insert = db()->prepare(
             "INSERT INTO reported_answers
              (answer_id, reported_by, reason, report_description, report_status, reported_at)
+             VALUES (:content_id, :user_id, :reason, :description, 'pending', NOW())"
+        );
+    } else {
+        $insert = db()->prepare(
+            "INSERT INTO reported_replies
+             (reply_id, reported_by, reason, report_description, report_status, reported_at)
              VALUES (:content_id, :user_id, :reason, :description, 'pending', NOW())"
         );
     }
@@ -147,6 +171,12 @@ try {
 } catch (PDOException $exception) {
     if (db()->inTransaction()) {
         db()->rollBack();
+    }
+    if (
+        (int)($exception->errorInfo[1] ?? 0) === 19
+        && str_contains(strtolower($exception->getMessage()), 'reported_replies')
+    ) {
+        reportJson(['ok' => false, 'error' => 'You have already reported this reply.'], 409);
     }
     error_log('Content report submission error: ' . $exception->getMessage());
     reportJson(['ok' => false, 'error' => 'Unable to submit the report. Please try again.'], 500);

@@ -317,37 +317,79 @@ function retrieveCollegeKnowledgeEvidence(
 
     try {
         if ($pdo->getAttribute(PDO::ATTR_DRIVER_NAME) === 'sqlite') {
-            $conditions = [];
-            $scores = [];
-            $parameters = [':category' => $categoryValue];
-
-            foreach ($terms as $index => $term) {
-                $placeholder = ':search_' . $index;
-                $conditions[] = "instr(lower(c.chunk_text), lower({$placeholder})) > 0";
-                $scores[] = "CASE WHEN instr(lower(c.chunk_text), lower({$placeholder})) > 0
-                    THEN 1 ELSE 0 END";
-                $parameters[$placeholder] = $term;
+            $ftsTerms = array_slice($terms, 0, 40);
+            $ftsQuery = implode(' OR ', array_map(
+                static fn(string $term): string =>
+                    '"' . str_replace('"', '""', $term) . '"',
+                $ftsTerms
+            ));
+            $usedFullTextIndex = false;
+            if ($ftsQuery !== '') {
+                try {
+                    $statement = $pdo->prepare(
+                        'SELECT
+                            d.category,
+                            d.source_url,
+                            d.page_title,
+                            d.source_type,
+                            d.retrieved_at,
+                            d.last_modified,
+                            c.chunk_text,
+                            1 AS fulltext_score
+                         FROM college_source_chunks_fts f
+                         INNER JOIN college_source_chunks c ON c.id = f.rowid
+                         INNER JOIN college_source_documents d ON d.id = c.document_id
+                         WHERE college_source_chunks_fts MATCH :fts_query
+                           AND d.category = :category
+                           AND d.status = \'AVAILABLE\'
+                         LIMIT 200'
+                    );
+                    $statement->execute([
+                        ':fts_query' => $ftsQuery,
+                        ':category' => $categoryValue,
+                    ]);
+                    $rows = $statement->fetchAll(PDO::FETCH_ASSOC);
+                    $usedFullTextIndex = true;
+                } catch (PDOException) {
+                    $usedFullTextIndex = false;
+                }
             }
 
-            $statement = $pdo->prepare(
-                'SELECT
-                    d.source_url,
-                    d.page_title,
-                    d.source_type,
-                    d.retrieved_at,
-                    d.last_modified,
-                    c.chunk_text,
-                    (' . implode(' + ', $scores) . ') AS fulltext_score
-                 FROM college_source_documents d
-                 INNER JOIN college_source_chunks c
-                    ON c.document_id = d.id
-                 WHERE d.category = :category
-                   AND d.status = \'AVAILABLE\'
-                   AND (' . implode(' OR ', $conditions) . ')
-                 ORDER BY fulltext_score DESC, d.retrieved_at DESC
-                 LIMIT 200'
-            );
-            $statement->execute($parameters);
+            if (!$usedFullTextIndex) {
+                $conditions = [];
+                $scores = [];
+                $parameters = [':category' => $categoryValue];
+
+                foreach ($terms as $index => $term) {
+                    $placeholder = ':search_' . $index;
+                    $conditions[] = "instr(lower(c.chunk_text), lower({$placeholder})) > 0";
+                    $scores[] = "CASE WHEN instr(lower(c.chunk_text), lower({$placeholder})) > 0
+                        THEN 1 ELSE 0 END";
+                    $parameters[$placeholder] = $term;
+                }
+
+                $statement = $pdo->prepare(
+                    'SELECT
+                        d.category,
+                        d.source_url,
+                        d.page_title,
+                        d.source_type,
+                        d.retrieved_at,
+                        d.last_modified,
+                        c.chunk_text,
+                        (' . implode(' + ', $scores) . ') AS fulltext_score
+                     FROM college_source_documents d
+                     INNER JOIN college_source_chunks c
+                        ON c.document_id = d.id
+                     WHERE d.category = :category
+                       AND d.status = \'AVAILABLE\'
+                       AND (' . implode(' OR ', $conditions) . ')
+                     ORDER BY fulltext_score DESC, d.retrieved_at DESC
+                     LIMIT 200'
+                );
+                $statement->execute($parameters);
+                $rows = $statement->fetchAll(PDO::FETCH_ASSOC);
+            }
         } else {
             $statement = $pdo->prepare(
                 'SELECT
@@ -373,8 +415,8 @@ function retrieveCollegeKnowledgeEvidence(
                 ':search_match' => implode(' ', $terms),
                 ':category' => $categoryValue,
             ]);
+            $rows = $statement->fetchAll(PDO::FETCH_ASSOC);
         }
-        $rows = $statement->fetchAll(PDO::FETCH_ASSOC);
     } catch (PDOException $exception) {
         error_log('AITAM source retrieval failed: ' . $exception->getMessage());
         $fallback = retrieveCollegeKnowledgeFileEvidence($category, $query, $limit);
@@ -415,6 +457,20 @@ function retrieveCollegeKnowledgeEvidence(
                 $score += $inverseFrequency * min($frequency, 3);
             }
         }
+        $matchedTerms = 0;
+        foreach ($terms as $term) {
+            if (str_contains($normalizedText, $term)) {
+                $matchedTerms++;
+            }
+        }
+        if (count($terms) > 1 && $matchedTerms === count($terms)) {
+            $score += 4;
+        }
+        if (
+            preg_match('/\b(?:designation|name of the employee|institute head details)\b/i', $text)
+        ) {
+            $score += 6;
+        }
         $title = function_exists('mb_strtolower')
             ? mb_strtolower((string)($row['page_title'] ?? ''), 'UTF-8')
             : strtolower((string)($row['page_title'] ?? ''));
@@ -446,6 +502,7 @@ function retrieveCollegeKnowledgeEvidence(
 
     $evidence = [];
     $seenChunks = [];
+    $documentChunkCounts = [];
     foreach ($fileEvidence as $item) {
         $chunkKey = hash(
             'sha256',
@@ -478,7 +535,12 @@ function retrieveCollegeKnowledgeEvidence(
         if (isset($seenChunks[$chunkKey])) {
             continue;
         }
+        if (($documentChunkCounts[$canonicalUrl] ?? 0) >= 2) {
+            continue;
+        }
         $seenChunks[$chunkKey] = true;
+        $documentChunkCounts[$canonicalUrl] =
+            ($documentChunkCounts[$canonicalUrl] ?? 0) + 1;
         $evidence[] = $row;
     }
 
@@ -486,6 +548,60 @@ function retrieveCollegeKnowledgeEvidence(
         'ok' => true,
         'api_status' => 'ok',
         'evidence' => $evidence,
+    ];
+}
+
+function retrieveCollegeKnowledgeAllSourcesEvidence(
+    PDO $pdo,
+    string $query,
+    int $limit = 12
+): array {
+    $categories = [
+        'Admissions',
+        'Academics',
+        'Placements',
+        'Campus Life',
+    ];
+    $ranked = [];
+    $seen = [];
+    foreach ($categories as $category) {
+        $result = retrieveCollegeKnowledgeEvidence($pdo, $category, $query, 8);
+        foreach (($result['evidence'] ?? []) as $item) {
+            if (!is_array($item)) {
+                continue;
+            }
+            $item['category_hint'] = $category;
+            $key = hash(
+                'sha256',
+                (string)($item['source_url'] ?? '') . "\n" .
+                    (string)($item['chunk_text'] ?? '')
+            );
+            if (isset($seen[$key])) {
+                continue;
+            }
+            $seen[$key] = true;
+            $ranked[] = $item;
+        }
+    }
+
+    usort(
+        $ranked,
+        static function (array $left, array $right): int {
+            $scoreComparison = (float)($right['score'] ?? 0) <=>
+                (float)($left['score'] ?? 0);
+            return $scoreComparison !== 0
+                ? $scoreComparison
+                : strcmp(
+                    (string)($left['source_url'] ?? ''),
+                    (string)($right['source_url'] ?? '')
+                );
+        }
+    );
+
+    return [
+        'ok' => true,
+        'api_status' => 'ok',
+        'evidence' => array_slice($ranked, 0, max(1, min($limit, 16))),
     ];
 }
 

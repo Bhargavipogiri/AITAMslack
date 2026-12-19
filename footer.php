@@ -589,7 +589,5 @@ $footerRoot = $footerInAdmin ? '../' : '';
 
 </style>
 
-<script src="<?= $footerRoot ?>assets/app.js"></script>
-
 </body>
 </html>

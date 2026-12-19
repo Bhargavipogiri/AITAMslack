@@ -3,6 +3,7 @@ declare(strict_types=1);
 
 require_once __DIR__ . '/../includes/ai_validation.php';
 require_once __DIR__ . '/../includes/ai_helpers.php';
+require_once __DIR__ . '/../includes/reply_helpers.php';
 require_once __DIR__ . '/../includes/user-points.php';
 
 if (!is_string(getenv('GROQ_MODEL')) || trim((string)getenv('GROQ_MODEL')) === '') {
@@ -31,6 +32,63 @@ $expect = static function (bool $condition, string $message) use (&$checks): voi
 
     $checks++;
 };
+
+$replyModerationPdo = new PDO('sqlite::memory:');
+$replyModerationPdo->setAttribute(PDO::ATTR_ERRMODE, PDO::ERRMODE_EXCEPTION);
+$replyModerationPdo->exec(
+    'CREATE TABLE moderation_events (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        content_type TEXT NOT NULL,
+        content_id INTEGER NOT NULL,
+        event_type TEXT NOT NULL,
+        ai_decision TEXT,
+        publication_status TEXT NOT NULL,
+        ai_reason TEXT,
+        ai_confidence REAL,
+        relevance_score REAL,
+        category TEXT,
+        detected_violations TEXT,
+        model TEXT,
+        api_status TEXT NOT NULL,
+        admin_reviewer_id INTEGER,
+        admin_decision TEXT,
+        admin_reviewed_at TEXT,
+        created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+    )'
+);
+recordModerationEvent(
+    $replyModerationPdo,
+    'reply',
+    27,
+    'AI',
+    'APPROVED',
+    [
+        'ok' => true,
+        'api_status' => 'ok',
+        'model' => 'reply-validation-test',
+        'moderation' => [
+            'decision' => 'APPROVED',
+            'reason' => 'The reply is relevant to the discussion.',
+            'category' => 'Academics',
+            'violations' => [],
+        ],
+    ]
+);
+$replyModerationEvent = $replyModerationPdo->query(
+    "SELECT content_type, content_id, event_type, ai_decision, publication_status
+     FROM moderation_events
+     WHERE content_type = 'reply'"
+)->fetch(PDO::FETCH_ASSOC);
+$expect(
+    $replyModerationEvent === [
+        'content_type' => 'reply',
+        'content_id' => 27,
+        'event_type' => 'AI',
+        'ai_decision' => 'APPROVED',
+        'publication_status' => 'APPROVED',
+    ],
+    'An AI-approved reply moderation event did not persist.'
+);
 
 $pointsPdo = new PDO('sqlite::memory:');
 $pointsPdo->setAttribute(PDO::ATTR_ERRMODE, PDO::ERRMODE_EXCEPTION);
@@ -112,6 +170,14 @@ $expect(
 );
 $expect(
     !moderationBasicQualityCheck('question', 'aitpinbv')['ok'] &&
+        !moderationBasicQualityCheck(
+            'question',
+            'How many faculty members in aitpinbv'
+        )['ok'] &&
+        !moderationBasicQualityCheck(
+            'question',
+            "What are the events conducted in AITAM.[-2e,'w[="
+        )['ok'] &&
         !moderationBasicQualityCheck('question', 'asdfghjkl')['ok'] &&
         !moderationBasicQualityCheck('question', '123456789')['ok'] &&
         !moderationBasicQualityCheck('question', 'Hello buy my product visit my website')['ok'],
@@ -122,15 +188,59 @@ $expect(
         'question',
         'How can I download my semester hall ticket?'
     )['ok'] &&
+    moderationBasicQualityCheck(
+        'question',
+        'హాల్ టికెట్ ఎలా డౌన్‌లోడ్ చేసుకోవాలి?'
+    )['ok'] &&
+        moderationBasicQualityCheck(
+            'question',
+            'सेमेस्टर हॉल टिकट कैसे डाउनलोड करूं?'
+        )['ok'] &&
+        moderationBasicQualityCheck(
+            'question',
+            'செமஸ்டர் ஹால் டிக்கெட் எப்படி பதிவிறக்கம் செய்வது?'
+        )['ok'] &&
+        moderationBasicQualityCheck(
+            'question',
+            'ಸೆಮಿಸ್ಟರ್ ಹಾಲ್ ಟಿಕೆಟ್ ಎಲ್ಲಿ ಸಿಗುತ್ತದೆ?'
+        )['ok'] &&
+        moderationBasicQualityCheck(
+            'question',
+            'സെമസ്റ്റർ ഹാൾ ടിക്കറ്റ് എങ്ങനെ ഡൗൺലോഡ് ചെയ്യാം?'
+        )['ok'] &&
         moderationBasicQualityCheck(
             'answer',
             'https://www.adityatekkali.edu.in/'
         )['ok'] &&
         moderationBasicQualityCheck(
+            'answer',
+            'Dr. Rao'
+        )['ok'] &&
+        moderationBasicQualityCheck(
             'reply',
             'Thank you.'
+        )['ok'] &&
+        moderationBasicQualityCheck(
+            'reply',
+            'धन्यवाद।'
         )['ok'],
-    'Meaningful questions, official URLs, and conversational replies were rejected by local quality checks.'
+    'Meaningful English and Telugu questions, official URLs, or English/Hindi replies were rejected by local quality checks.'
+);
+$expect(
+    str_contains(collegeValidationPrompt('question'), 'Malayalam, and Urdu')
+        && str_contains(collegeValidationPrompt('answer'), 'cross-language'),
+    'Question and answer prompts did not require multilingual semantic validation.'
+);
+$expect(
+    moderationBasicQualityCheck('reply', 'OK')['ok'] &&
+        moderationBasicQualityCheck('reply', 'Yes')['ok'] &&
+        moderationBasicQualityCheck('reply', 'I understand')['ok'] &&
+        moderationBasicQualityCheck('reply', 'Thank you')['ok'] &&
+        moderationBasicQualityCheck('reply', 'ಧನ್ಯವಾದాలు')['ok'] &&
+        moderationBasicQualityCheck('reply', 'asdfghjkl')['ok'] &&
+        moderationBasicQualityCheck('reply', 'Randomxyz123')['ok'] &&
+        !moderationBasicQualityCheck('reply', 'Buy my product now')['ok'],
+    'Short or multilingual replies were rejected before AI review, or obvious promotion bypassed the local quality check.'
 );
 $expect(
     in_array(
@@ -144,6 +254,13 @@ $expect(
             'csm',
         ],
     'Official source extraction or abbreviation-aware search terms failed.'
+);
+$principalNameTerms = collegeKnowledgeSearchTerms('Dr. A.S. Srinivasa Rao');
+$expect(
+    $principalNameTerms === collegeKnowledgeSearchTerms('Dr.A.S Srinivasa Rao') &&
+        $principalNameTerms === collegeKnowledgeSearchTerms('Dr A S Srinivasa Rao') &&
+        $principalNameTerms === collegeKnowledgeSearchTerms('A.S. Srinivasa Rao'),
+    'Punctuation and spacing variations of a person name were not normalized for retrieval.'
 );
 $chunks = collegeKnowledgeTextChunks(
     "Paragraph one.\n\n" . str_repeat('Long text. ', 200),
@@ -445,6 +562,11 @@ $knowledgeQuestionResponse = [
     'question_relevant' => true,
     'is_meaningful' => true,
     'is_spam' => false,
+    'is_vulgar' => false,
+    'is_abusive' => false,
+    'is_hateful' => false,
+    'is_threatening' => false,
+    'is_harassing' => false,
     'confidence' => 0.95,
     'reason' => 'The question concerns AITAM placement preparation.',
 ];
@@ -461,6 +583,117 @@ $expect(
             'Placements'
         )['result'] === 'ACCEPT',
     'A category-matched AITAM question did not produce ACCEPT.'
+);
+$expect(
+    $knowledgeQuestionResult['moderation']['is_vulgar'] === false &&
+        $knowledgeQuestionResult['moderation']['is_abusive'] === false &&
+        $knowledgeQuestionResult['moderation']['is_hateful'] === false &&
+        $knowledgeQuestionResult['moderation']['is_threatening'] === false &&
+        $knowledgeQuestionResult['moderation']['is_harassing'] === false,
+    'Question moderation did not preserve all required multilingual safety flags.'
+);
+$capturedQuestionSafetyPayload = [];
+$questionSafetyModeration = moderateQuestion(
+    'How do I apply for AITAM placements?',
+    'I want to understand the placement process.',
+    [],
+    'Placements',
+    static function (array $payload) use (
+        &$capturedQuestionSafetyPayload,
+        $knowledgeQuestionResponse
+    ): array {
+        $capturedQuestionSafetyPayload = $payload;
+        return [
+            'ok' => true,
+            'data' => [
+                'choices' => [[
+                    'message' => [
+                        'content' => json_encode(
+                            $knowledgeQuestionResponse,
+                            JSON_UNESCAPED_UNICODE
+                        ),
+                    ],
+                ]],
+            ],
+        ];
+    }
+);
+$expect(
+    !empty($questionSafetyModeration['ok']) &&
+        str_contains(
+            $capturedQuestionSafetyPayload['messages'][0]['content'] ?? '',
+            'Tanglish'
+        ) &&
+        str_contains(
+            $capturedQuestionSafetyPayload['messages'][0]['content'] ?? '',
+            'is_harassing'
+        ) &&
+        str_contains(
+            $capturedQuestionSafetyPayload['messages'][0]['content'] ?? '',
+            'educational, linguistic, reporting'
+        ) &&
+        str_contains(
+            $capturedQuestionSafetyPayload['messages'][0]['content'] ?? '',
+            'other commonly used Indian and international languages'
+        ),
+    'The question AI request did not include multilingual contextual safety instructions.'
+);
+$failedQuestionSafetyModeration = moderateQuestion(
+    'How do I apply for AITAM placements?',
+    'I want to understand the placement process.',
+    [],
+    'Placements',
+    static fn(array $payload): array => [
+        'ok' => false,
+        'api_status' => 'request_timeout',
+    ]
+);
+$expect(
+    empty($failedQuestionSafetyModeration['ok']) &&
+        collegeQuestionKnowledgeBaseDecision(
+            $failedQuestionSafetyModeration,
+            'Placements'
+        )['result'] === 'API_ERROR',
+    'A question moderation API timeout did not fail closed.'
+);
+foreach ([
+    'is_vulgar',
+    'is_abusive',
+    'is_hateful',
+    'is_threatening',
+    'is_harassing',
+] as $unsafeQuestionField) {
+    $unsafeQuestionResponse = array_merge(
+        $knowledgeQuestionResponse,
+        [
+            $unsafeQuestionField => true,
+            'reason' => 'The question contains abusive language.',
+        ]
+    );
+    $unsafeQuestionResult = validateKnowledgeBaseModerationResponse(
+        $unsafeQuestionResponse,
+        'question',
+        'Placements'
+    );
+    $expect(
+        !empty($unsafeQuestionResult['ok']) &&
+            $unsafeQuestionResult['moderation']['validation_decision'] === 'REJECT' &&
+            collegeQuestionKnowledgeBaseDecision(
+                $unsafeQuestionResult,
+                'Placements'
+            )['result'] === 'REJECT',
+        "Unsafe question safety flag {$unsafeQuestionField} did not block acceptance."
+    );
+}
+$missingQuestionSafetyFlag = $knowledgeQuestionResponse;
+unset($missingQuestionSafetyFlag['is_harassing']);
+$expect(
+    empty(validateKnowledgeBaseModerationResponse(
+        $missingQuestionSafetyFlag,
+        'question',
+        'Placements'
+    )['ok']),
+    'A question moderation response missing a required safety flag was accepted.'
 );
 $unrelatedKnowledgeQuestion = validateKnowledgeBaseModerationResponse(
     array_merge(
@@ -502,10 +735,12 @@ $knowledgeAnswerResponse = [
     'decision' => 'ACCEPT',
     'category' => 'PLACEMENTS',
     'answer_relevant' => true,
+    'factual_assessment' => 'SUPPORTED',
     'factually_supported' => true,
     'is_meaningful' => true,
     'is_complete' => true,
     'is_spam' => false,
+    'is_abusive' => false,
     'confidence' => 0.95,
     'reason' => 'It directly answers the question and is supported by the knowledge base.',
     'source_urls' => ['https://adityatekkali.edu.in/placementdetails.php'],
@@ -642,7 +877,8 @@ $unrelatedKnowledgeAnswer = validateKnowledgeBaseModerationResponse(
         ]
     ),
     'answer',
-    'Placements'
+    'Placements',
+    collegeKnowledgeBaseOfficialUrls('Placements')
 );
 $expect(
     collegeAnswerKnowledgeBaseDecision(
@@ -679,6 +915,7 @@ $unsupportedKnowledgeAnswer = validateKnowledgeBaseModerationResponse(
         [
             'decision' => 'REJECT',
             'factually_supported' => false,
+            'factual_assessment' => 'INSUFFICIENT',
             'reason' => 'The specific college fact is not in the knowledge base.',
         ]
     ),
@@ -690,14 +927,15 @@ $expect(
     collegeAnswerKnowledgeBaseDecision(
         $unsupportedKnowledgeAnswer,
         'Placements'
-    )['result'] === 'REJECT',
-    'An unsupported college-specific answer was not rejected.'
+    )['result'] === 'REVIEW_REQUIRED',
+    'An unsupported college-specific answer was not sent for review.'
 );
 $inconsistentUnsupportedAnswer = validateKnowledgeBaseModerationResponse(
     array_merge(
         $knowledgeAnswerResponse,
         [
             'factually_supported' => false,
+            'factual_assessment' => 'INSUFFICIENT',
             'reason' => 'The specific college fact is not verified.',
             'source_urls' => [],
         ]
@@ -709,11 +947,32 @@ $expect(
     collegeAnswerKnowledgeBaseDecision(
         $inconsistentUnsupportedAnswer,
         'Placements'
+    )['result'] === 'REVIEW_REQUIRED',
+    'An unsupported factual claim was not sent for review.'
+);
+$contradictedKnowledgeAnswer = validateKnowledgeBaseModerationResponse(
+    array_merge(
+        $knowledgeAnswerResponse,
+        [
+            'decision' => 'REJECT',
+            'factually_supported' => false,
+            'factual_assessment' => 'CONTRADICTED',
+            'reason' => 'The claim conflicts with verified official evidence.',
+        ]
+    ),
+    'answer',
+    'Placements',
+    collegeKnowledgeBaseOfficialUrls('Placements')
+);
+$expect(
+    collegeAnswerKnowledgeBaseDecision(
+        $contradictedKnowledgeAnswer,
+        'Placements'
     )['result'] === 'REJECT',
-    'An unsupported factual claim was accepted when the model decision was inconsistent.'
+    'A demonstrably contradicted factual claim was not rejected.'
 );
 $invalidKnowledgeAnswer = validateKnowledgeBaseModerationResponse(
-    array_diff_key($knowledgeAnswerResponse, ['factually_supported' => true]),
+    array_diff_key($knowledgeAnswerResponse, ['factual_assessment' => true]),
     'answer',
     'Placements',
     collegeKnowledgeBaseOfficialUrls('Placements')
@@ -751,8 +1010,8 @@ $expect(
         collegeAnswerKnowledgeBaseDecision(
             $mismatchedKnowledgeAnswer,
             'Academics'
-        )['result'] === 'REJECT',
-    'An answer classified under a different category was not rejected.'
+        )['result'] === 'REVIEW_REQUIRED',
+    'An answer with a category mismatch was not sent for review.'
 );
 $untrustedCitation = validateKnowledgeBaseModerationResponse(
     array_merge(
@@ -768,8 +1027,15 @@ $expect(
     'An AI response citing an unapproved source URL was accepted.'
 );
 $acceptedReplyExamples = [
+    ['Thank you', 'ACKNOWLEDGEMENT'],
+    ['OK', 'ACKNOWLEDGEMENT'],
+    ['Yes, I understand.', 'ACKNOWLEDGEMENT'],
     ['Thank you for your information.', 'ACKNOWLEDGEMENT'],
     ['Thanks for explaining.', 'ACKNOWLEDGEMENT'],
+    ['That information is helpful.', 'ACKNOWLEDGEMENT'],
+    ['Please contact the student coordinator.', 'SUGGESTION'],
+    ['You can visit the college library.', 'ADDITIONAL_INFORMATION'],
+    ['The Vijayaganapathi Temple is inside the campus.', 'ADDITIONAL_INFORMATION'],
     ['Are you sure?', 'CONFIRMATION_REQUEST'],
     ['Can you explain this?', 'CLARIFICATION_REQUEST'],
     ['Is this information correct?', 'CONFIRMATION_REQUEST'],
@@ -787,6 +1053,8 @@ $acceptedReplyExamples = [
     ['Thank you, this is helpful.', 'ACKNOWLEDGEMENT'],
     ['Could you provide the official source?', 'FOLLOW_UP_QUESTION'],
     ['I have one more doubt regarding this.', 'FOLLOW_UP_QUESTION'],
+    ['ధన్యవాదాలు.', 'ACKNOWLEDGEMENT'],
+    ['చాలా బాగా వివరించారు.', 'ACKNOWLEDGEMENT'],
 ];
 foreach ($acceptedReplyExamples as $index => [$replyText, $replyType]) {
     $modelOutput = [
@@ -850,12 +1118,27 @@ foreach ($acceptedReplyExamples as $index => [$replyText, $replyType]) {
                 'Could you verify this answer?' &&
             ($requestInput['conversation_context'][0] ?? null) ===
                 'Another student asked for confirmation.' &&
-            !array_key_exists('retrieved_official_evidence', $requestInput),
-        'The validation request lost conversation context or its knowledge-base evidence.'
+            is_array($requestInput['retrieved_official_evidence'] ?? null) &&
+            count($requestInput['retrieved_official_evidence']) <= 12,
+        'The validation request lost conversation context or bounded official evidence.'
     );
 }
 
 $rejectedReplyExamples = [
+    [
+        'Randomxyz123',
+        'UNRELATED',
+        false,
+        false,
+        false,
+    ],
+    [
+        'asdfghjkl',
+        'UNRELATED',
+        false,
+        false,
+        false,
+    ],
     [
         'Buy my online course.',
         'SPAM',
@@ -968,8 +1251,8 @@ $expect(
         'is_malicious' => false,
         'reason' => 'A polite acknowledgement is relevant.',
         'unexpected' => 'extra',
-    ])['result'] === 'API_ERROR',
-    'Unexpected reply-validation output was not failed closed.'
+    ])['result'] === 'ACCEPT',
+    'Harmless additional AI response metadata caused a false reply-validation failure.'
 );
 $expect(
     collegeReplyValidationClassification(['decision' => 'ACCEPT'])['result'] === 'API_ERROR',
@@ -1292,6 +1575,55 @@ $expect(
     'The local TXT knowledge base was not used when no source index exists.'
 );
 
+$indexedSources = new PDO('sqlite::memory:');
+$indexedSources->setAttribute(PDO::ATTR_ERRMODE, PDO::ERRMODE_EXCEPTION);
+$indexedSources->exec(
+    'CREATE TABLE college_source_documents (
+        id INTEGER PRIMARY KEY,
+        category TEXT NOT NULL,
+        source_url TEXT NOT NULL,
+        page_title TEXT NOT NULL,
+        source_type TEXT NOT NULL,
+        status TEXT NOT NULL,
+        retrieved_at TEXT,
+        last_modified TEXT
+    )'
+);
+$indexedSources->exec(
+    'CREATE TABLE college_source_chunks (
+        id INTEGER PRIMARY KEY,
+        document_id INTEGER NOT NULL,
+        chunk_text TEXT NOT NULL
+    )'
+);
+$indexedSources->exec(
+    "INSERT INTO college_source_documents
+        (id, category, source_url, page_title, source_type, status)
+     VALUES
+        (1, 'Academics', 'https://adityatekkali.edu.in/report.pdf',
+         'Official Staff Report', 'PDF', 'AVAILABLE')"
+);
+$indexedSources->exec(
+    "INSERT INTO college_source_chunks (id, document_id, chunk_text)
+     VALUES
+        (1, 1, 'Name of the Employee Dr Example Name. Designation Principal.')"
+);
+$crossCategoryEvidence = retrieveCollegeKnowledgeAllSourcesEvidence(
+    $indexedSources,
+    'Who is the principal? Dr. Example Name',
+    12
+);
+$expect(
+    count(array_filter(
+        $crossCategoryEvidence['evidence'] ?? [],
+        static fn(array $item): bool =>
+            ($item['source_url'] ?? '') ===
+                'https://adityatekkali.edu.in/report.pdf' &&
+            str_contains((string)($item['chunk_text'] ?? ''), 'Designation Principal')
+    )) === 1,
+    'Cross-category retrieval did not preserve the relevant official PDF name and designation evidence.'
+);
+
 $withoutFacts = validateCollegeContent(
     $pdo,
     21,
@@ -1487,10 +1819,11 @@ $sharedRateLimit = groqClientRequest(
 $expect(
     empty($sharedRateLimit['ok']) &&
         ($sharedRateLimit['api_status'] ?? null) === 'rate_limited' &&
-        $sharedRateLimitAttempts === 2,
-    'A shared rate limit triggered unnecessary key retries.'
+        $sharedRateLimitAttempts === 4,
+    'Rate-limited keys were not all tried before returning a service failure.'
 );
 
+putenv('GROQ_API_KEY=groq-test-retry-after-1,groq-test-retry-after-2');
 $retryAfterAttempts = 0;
 $retryAfterResult = groqClientRequest(
     'POST',
@@ -1517,8 +1850,8 @@ $expect(
     empty($retryAfterResult['ok']) &&
         ($retryAfterResult['api_status'] ?? null) === 'rate_limited' &&
         ($retryAfterResult['retry_after_seconds'] ?? null) === 30 &&
-        $retryAfterAttempts === 1,
-    'A positive Retry-After header did not prevent an immediate key retry.'
+        $retryAfterAttempts === 2,
+    'A rate limit with Retry-After did not fail over to the remaining key.'
 );
 
 putenv('GROQ_API_KEY=groq-test-network-failure-1,groq-test-network-failure-2');
@@ -1657,6 +1990,24 @@ $expect(
         ($invalidJsonResponse['api_status'] ?? null) === 'invalid_api_json',
     'An invalid provider JSON response was not distinguished.'
 );
+$malformedResponseAttempts = 0;
+putenv('GROQ_API_KEY=groq-test-malformed-1,groq-test-malformed-2');
+$malformedResponseFailover = groqClientRequest(
+    'GET',
+    'models',
+    null,
+    static function () use (&$malformedResponseAttempts): array {
+        $malformedResponseAttempts++;
+        return $malformedResponseAttempts === 1
+            ? ['http_status' => 200, 'body' => 'not-json']
+            : ['http_status' => 200, 'body' => '{"data":[]}'];
+    }
+);
+$expect(
+    !empty($malformedResponseFailover['ok']) &&
+        $malformedResponseAttempts === 2,
+    'A malformed API response did not fail over to another configured key.'
+);
 
 $modelListCalls = 0;
 $availableModel = groqClientModelIsAvailable(
@@ -1686,6 +2037,246 @@ $expect(
     groqClientModelIsAvailable('')['api_status'] === 'model_not_configured',
     'An unset model was not rejected before a model API request.'
 );
+$submissionDb = new PDO('sqlite::memory:');
+$submissionDb->setAttribute(PDO::ATTR_ERRMODE, PDO::ERRMODE_EXCEPTION);
+$submissionDb->exec('PRAGMA foreign_keys = ON');
+$submissionDb->exec('CREATE TABLE questions (id INTEGER PRIMARY KEY)');
+$submissionDb->exec('CREATE TABLE users (user_id INTEGER PRIMARY KEY)');
+$submissionDb->exec(
+    'CREATE TABLE answers (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        question_id INTEGER NOT NULL REFERENCES questions(id),
+        user_id INTEGER NOT NULL REFERENCES users(user_id),
+        answer_text TEXT NOT NULL,
+        publication_status TEXT NOT NULL,
+        created_at TEXT NOT NULL
+    )'
+);
+$submissionDb->exec('INSERT INTO questions (id) VALUES (10)');
+$submissionDb->exec('INSERT INTO users (user_id) VALUES (20)');
+$submissionDb->exec(
+    "INSERT INTO answers
+        (question_id, user_id, answer_text, publication_status, created_at)
+     VALUES (10, 20, 'Existing answer', 'APPROVED', CURRENT_TIMESTAMP)"
+);
+$submissionMigration = file_get_contents(
+    __DIR__ . '/../database/migrations/2026_12_add_submission_idempotency_sqlite.sql'
+);
+$expect(is_string($submissionMigration), 'The SQLite answer token migration could not be read.');
+$submissionDb->exec($submissionMigration);
+$expect(
+    (int)$submissionDb->query('SELECT COUNT(*) FROM answers')->fetchColumn() === 1,
+    'Applying answer idempotency migration changed existing answer rows.'
+);
+$submissionDb->beginTransaction();
+$saveAnswer = $submissionDb->prepare(
+    'INSERT INTO answers
+        (question_id, user_id, answer_text, submission_token, publication_status, created_at)
+     VALUES (:question_id, :user_id, :answer_text, :token, :status, CURRENT_TIMESTAMP)'
+);
+$saveAnswer->execute([
+    ':question_id' => 10,
+    ':user_id' => 20,
+    ':answer_text' => 'A newly submitted answer',
+    ':token' => str_repeat('a', 64),
+    ':status' => 'APPROVED',
+]);
+$expect(
+    $saveAnswer->rowCount() === 1 &&
+        (int)$submissionDb->lastInsertId() > 0,
+    'A valid answer was not inserted with its question and student IDs.'
+);
+$duplicateTokenBlocked = false;
+try {
+    $saveAnswer->execute([
+        ':question_id' => 10,
+        ':user_id' => 20,
+        ':answer_text' => 'Duplicate request',
+        ':token' => str_repeat('a', 64),
+        ':status' => 'APPROVED',
+    ]);
+} catch (PDOException) {
+    $duplicateTokenBlocked = true;
+}
+$submissionDb->rollBack();
+$expect(
+    $duplicateTokenBlocked &&
+        (int)$submissionDb->query('SELECT COUNT(*) FROM answers')->fetchColumn() === 1,
+    'Duplicate answer tokens were not blocked or rolled back safely.'
+);
+$foreignKeyBlocked = false;
+try {
+    $submissionDb->exec(
+        "INSERT INTO answers
+            (question_id, user_id, answer_text, publication_status, created_at)
+         VALUES (999, 20, 'Invalid question mapping', 'APPROVED', CURRENT_TIMESTAMP)"
+    );
+} catch (PDOException) {
+    $foreignKeyBlocked = true;
+}
+$expect(
+    $foreignKeyBlocked,
+    'SQLite did not enforce an invalid answer-to-question relationship.'
+);
+
+$replyDb = new PDO('sqlite::memory:');
+$replyDb->setAttribute(PDO::ATTR_ERRMODE, PDO::ERRMODE_EXCEPTION);
+$replyDb->exec('PRAGMA foreign_keys = ON');
+$replyDb->exec('CREATE TABLE answers (id INTEGER PRIMARY KEY)');
+$replyDb->exec('CREATE TABLE users (user_id INTEGER PRIMARY KEY)');
+$replyDb->exec('INSERT INTO answers (id) VALUES (10), (11)');
+$replyDb->exec('INSERT INTO users (user_id) VALUES (20)');
+$replyMigration = file_get_contents(
+    __DIR__ . '/../database/migrations/2026_12_create_answer_replies_sqlite.sql'
+);
+$expect(is_string($replyMigration), 'The SQLite nested-replies migration could not be read.');
+$replyDb->exec($replyMigration);
+$rootReply = $replyDb->prepare(
+    'INSERT INTO answer_replies
+        (answer_id, user_id, content, submission_token)
+     VALUES (10, 20, :content, :token)'
+);
+$rootReply->execute([
+    ':content' => 'The answer is correct.',
+    ':token' => str_repeat('b', 64),
+]);
+$rootReplyId = (int)$replyDb->lastInsertId();
+$nestedReply = $replyDb->prepare(
+    'INSERT INTO answer_replies
+        (answer_id, user_id, parent_id, content, submission_token)
+     VALUES (10, 20, :parent_id, :content, :token)'
+);
+$nestedReply->execute([
+    ':parent_id' => $rootReplyId,
+    ':content' => 'Thanks for confirming.',
+    ':token' => str_repeat('c', 64),
+]);
+$nestedReplyId = (int)$replyDb->lastInsertId();
+$nestedReply->execute([
+    ':parent_id' => $nestedReplyId,
+    ':content' => 'I appreciate the clarification.',
+    ':token' => str_repeat('e', 64),
+]);
+$expect(
+    (int)$replyDb->query(
+        'SELECT COUNT(*) FROM answer_replies WHERE answer_id = 10'
+    )->fetchColumn() === 3 &&
+        (int)$replyDb->query(
+            'SELECT parent_id FROM answer_replies WHERE content = \'Thanks for confirming.\''
+        )->fetchColumn() === $rootReplyId,
+    'SQLite did not preserve a nested reply-to-answer relationship.'
+);
+
+$duplicateReplyTokenBlocked = false;
+try {
+    $rootReply->execute([
+        ':content' => 'Duplicate reply request.',
+        ':token' => str_repeat('b', 64),
+    ]);
+} catch (PDOException $exception) {
+    $duplicateReplyTokenBlocked =
+        (int)($exception->errorInfo[1] ?? 0) === 19 &&
+        str_contains(
+            strtolower($exception->getMessage()),
+            'answer_replies.submission_token'
+        );
+}
+
+$crossAnswerParentBlocked = false;
+$crossAnswerReply = $replyDb->prepare(
+    'INSERT INTO answer_replies
+        (answer_id, user_id, parent_id, content, submission_token)
+     VALUES (11, 20, :parent_id, :content, :token)'
+);
+try {
+    $crossAnswerReply->execute([
+        ':parent_id' => $rootReplyId,
+        ':content' => 'Reply assigned to another answer.',
+        ':token' => str_repeat('d', 64),
+    ]);
+} catch (PDOException) {
+    $crossAnswerParentBlocked = true;
+}
+$expect(
+    $duplicateReplyTokenBlocked &&
+        $crossAnswerParentBlocked &&
+        (int)$replyDb->query('SELECT COUNT(*) FROM answer_replies')->fetchColumn() === 3 &&
+        $replyDb->query('PRAGMA foreign_key_check')->fetchAll(PDO::FETCH_ASSOC) === [],
+    'Reply idempotency, same-answer nesting, or foreign-key constraints failed.'
+);
+
+$existingReplyCount = (int)$replyDb->query(
+    'SELECT COUNT(*) FROM answer_replies'
+)->fetchColumn();
+$reportedReplyMigration = file_get_contents(
+    __DIR__ . '/../database/migrations/2026_12_create_reported_replies_sqlite.sql'
+);
+$expect(
+    is_string($reportedReplyMigration),
+    'The additive reported-replies migration could not be read.'
+);
+$replyDb->exec($reportedReplyMigration);
+$expect(
+    (int)$replyDb->query('SELECT COUNT(*) FROM answer_replies')->fetchColumn()
+        === $existingReplyCount,
+    'Creating the reported-replies table changed existing reply records.'
+);
+$insertReplyReport = $replyDb->prepare(
+    'INSERT INTO reported_replies (reply_id, reported_by, reason)
+     VALUES (:reply_id, :reported_by, :reason)'
+);
+$insertReplyReport->execute([
+    ':reply_id' => $rootReplyId,
+    ':reported_by' => 20,
+    ':reason' => 'Spam or misleading content',
+]);
+$duplicateReplyReportBlocked = false;
+try {
+    $insertReplyReport->execute([
+        ':reply_id' => $rootReplyId,
+        ':reported_by' => 20,
+        ':reason' => 'Other',
+    ]);
+} catch (PDOException) {
+    $duplicateReplyReportBlocked = true;
+}
+$invalidReplyReportBlocked = false;
+try {
+    $insertReplyReport->execute([
+        ':reply_id' => 999,
+        ':reported_by' => 20,
+        ':reason' => 'Invalid reply',
+    ]);
+} catch (PDOException) {
+    $invalidReplyReportBlocked = true;
+}
+$reportMigrationIsIdempotent = true;
+try {
+    $replyDb->exec($reportedReplyMigration);
+} catch (PDOException) {
+    $reportMigrationIsIdempotent = false;
+}
+$expect(
+    $duplicateReplyReportBlocked
+        && $invalidReplyReportBlocked
+        && $reportMigrationIsIdempotent
+        && $replyDb->query('PRAGMA foreign_key_check')->fetchAll(PDO::FETCH_ASSOC) === [],
+    'Duplicate reply reports or invalid reply/report relationships were not constrained.'
+);
+$replyDb->sqliteCreateFunction(
+    'NOW',
+    static fn(): string => '2026-01-01 00:00:00'
+);
+$expect(
+    softDeleteReply($replyDb, $rootReplyId)
+        && (int)$replyDb->query(
+            'SELECT COUNT(*) FROM answer_replies
+             WHERE deleted_at IS NOT NULL AND publication_status = \'REJECTED\''
+        )->fetchColumn() === 3
+        && (int)$replyDb->query('SELECT COUNT(*) FROM answer_replies')->fetchColumn() === 3,
+    'Hiding a parent reply did not hide its nested descendants while preserving records.'
+);
+
 putenv('GROQ_TIMEOUT_SECONDS=5');
 $expect(
     groqClientTimeouts()['timeout'] === 5,

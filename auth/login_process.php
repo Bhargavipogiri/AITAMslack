@@ -6,6 +6,14 @@ if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
     exit;
 }
 
+$returnTo = ($_POST['return_to'] ?? '') === 'ask-question.php'
+    ? 'ask-question.php'
+    : 'index.php';
+$loginUrl = '../login.php';
+if ($returnTo === 'ask-question.php') {
+    $loginUrl .= '?return_to=ask-question.php';
+}
+
 // CSRF token validation
 $submittedToken = $_POST['csrf_token'] ?? null;
 $sessionToken = $_SESSION['csrf_token'] ?? null;
@@ -17,7 +25,7 @@ if (
     !hash_equals($sessionToken, $submittedToken)
 ) {
     $_SESSION['login_error'] = 'Invalid security token. Please refresh and try again.';
-    header('Location: ../login.php');
+    header('Location: ' . $loginUrl);
     exit;
 }
 
@@ -27,7 +35,7 @@ $password = $_POST['password'] ?? null;
 
 if (!is_string($emailInput) || !is_string($password)) {
     $_SESSION['login_error'] = 'Please enter both a valid email address and password.';
-    header('Location: ../login.php');
+    header('Location: ' . $loginUrl);
     exit;
 }
 
@@ -36,7 +44,7 @@ $_SESSION['login_email'] = $email;
 
 if (!filter_var($email, FILTER_VALIDATE_EMAIL) || $password === '') {
     $_SESSION['login_error'] = 'Please enter both a valid email address and password.';
-    header('Location: ../login.php');
+    header('Location: ' . $loginUrl);
     exit;
 }
 
@@ -68,13 +76,13 @@ try {
 
     if (!$user || $userHash === '' || !password_verify($password, $userHash)) {
         $_SESSION['login_error'] = 'Invalid email or password.';
-        header('Location: ../login.php');
+        header('Location: ' . $loginUrl);
         exit;
     }
 
     if (($user['status'] ?? null) !== 'active') {
         $_SESSION['login_error'] = 'Your account has been suspended. Contact the administrator.';
-        header('Location: ../login.php');
+        header('Location: ' . $loginUrl);
         exit;
     }
 
@@ -100,12 +108,12 @@ try {
     $_SESSION['role'] = (string)($user['role'] ?? 'student');
     $_SESSION['profile_image'] = (string)($user['profile_image'] ?? '');
 
-    header('Location: ../index.php');
+    header('Location: ../' . $returnTo);
     exit;
 
 } catch (Throwable $e) {
     error_log('Login Error: ' . $e->getMessage());
     $_SESSION['login_error'] = 'Unable to sign in right now. Please try again later.';
-    header('Location: ../login.php');
+    header('Location: ' . $loginUrl);
     exit;
 }
