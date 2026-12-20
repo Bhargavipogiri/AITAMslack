@@ -279,7 +279,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
                 WHERE me.content_type = 'question'
                   AND me.event_type = 'AI'
-                  AND me.publication_status = 'PENDING'
+                  AND me.publication_status IN ('PENDING', 'REJECTED')
                   AND me.ai_decision IN ('REVIEW', 'REJECTED', 'FAILED')
                   AND me.content_id = ?
 
@@ -292,6 +292,27 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $eligibleQuestion = $checkStmt->fetch(PDO::FETCH_ASSOC);
 
             if ($eligibleQuestion) {
+                $pdo->beginTransaction();
+                $updateQuestionStmt = $pdo->prepare(
+                    'UPDATE questions SET publication_status = :status WHERE id = :id'
+                );
+                $updateQuestionStmt->execute([
+                    ':status' => $adminDecision,
+                    ':id' => (int)$questionId,
+                ]);
+                $updateReportStmt = $pdo->prepare(
+                    'UPDATE reported_questions
+                     SET report_status = :status, reviewed_at = NOW(),
+                         admin_note = COALESCE(admin_note, :note)
+                     WHERE question_id = :question_id'
+                );
+                $updateReportStmt->execute([
+                    ':status' => $adminDecision === 'APPROVED' ? 'resolved' : 'rejected',
+                    ':note' => $adminDecision === 'APPROVED'
+                        ? 'Approved by administrator'
+                        : 'Rejected by administrator',
+                    ':question_id' => (int)$questionId,
+                ]);
 
                 /*
                 |--------------------------------------------------------------------------
@@ -315,6 +336,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     $adminId > 0 ? $adminId : null,
                     $adminDecision
                 );
+                $pdo->commit();
 
                 header(
                     'Location: reported-questions.php?updated=' .
@@ -390,6 +412,8 @@ $sql = "
         me.ai_confidence,
         me.category,
         me.detected_violations,
+        me.detected_language,
+        me.translated_content,
 
         me.model,
         me.api_status,
@@ -435,7 +459,7 @@ $sql = "
 
       AND me.event_type = 'AI'
 
-      AND me.publication_status = 'PENDING'
+      AND me.publication_status IN ('PENDING', 'REJECTED')
 
       AND me.ai_decision IN ('REVIEW', 'REJECTED', 'FAILED')
 ";
@@ -540,7 +564,7 @@ $statsSql = "
 
       AND me.event_type = 'AI'
 
-      AND me.publication_status = 'PENDING'
+      AND me.publication_status IN ('PENDING', 'REJECTED')
 
       AND me.ai_decision IN ('REVIEW', 'REJECTED', 'FAILED')
 ";
@@ -1520,6 +1544,8 @@ $userReports = $userReportsStmt->fetchAll(PDO::FETCH_ASSOC);
                                             data-decision="<?= e($question['ai_decision']) ?>"
                                             data-confidence="<?= e($question['ai_confidence']) ?>"
                                             data-reason="<?= e($question['ai_reason']) ?>"
+                                            data-language="<?= e($question['detected_language'] ?: moderationDetectedLanguage((string)$question['question_title'] . ' ' . (string)$question['question_description'])) ?>"
+                                            data-translation="<?= e($question['translated_content'] ?: '') ?>"
                                             data-violations="<?= e(implode(', ', $violations)) ?>"
                                             data-model="<?= e($question['model']) ?>"
                                             data-api-status="<?= e($question['api_status']) ?>"
@@ -1930,6 +1956,16 @@ $userReports = $userReportsStmt->fetchAll(PDO::FETCH_ASSOC);
                     </p>
 
                     <p>
+                        <strong>Detected Language:</strong>
+                        <span id="modalLanguage"></span>
+                    </p>
+
+                    <p>
+                        <strong>English Meaning / Translation:</strong>
+                    </p>
+                    <p class="detail-description" id="modalTranslation"></p>
+
+                    <p>
                         <strong>AI Reason:</strong>
                     </p>
 
@@ -2114,6 +2150,8 @@ document.addEventListener('DOMContentLoaded', function () {
         );
 
         setText('modalReason', button.dataset.reason);
+        setText('modalLanguage', button.dataset.language);
+        setText('modalTranslation', button.dataset.translation);
         setText('modalViolations', button.dataset.violations);
         setText('modalModel', button.dataset.model);
         setText('modalApiStatus', button.dataset.apiStatus);

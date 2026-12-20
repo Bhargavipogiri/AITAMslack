@@ -123,10 +123,11 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                  WHERE me.content_type = 'answer'
                    AND me.event_type = 'AI'
                    AND me.content_id = :answer_id
+                   AND me.publication_status IN ('PENDING', 'REJECTED')
                    AND (
                        me.ai_decision = 'REJECTED'
                        OR (
-                           me.publication_status = 'PENDING'
+                           me.publication_status IN ('PENDING', 'REJECTED')
                            AND me.ai_decision IN ('REVIEW', 'FAILED')
                        )
                    )
@@ -145,6 +146,20 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $updateAnswerStmt->execute([
                 ':status' => $answerStatus,
                 ':id' => $answerId,
+            ]);
+            $updateReportStmt = $pdo->prepare(
+                'UPDATE reported_answers
+                 SET report_status = :status,
+                     reviewed_at = NOW(),
+                     admin_note = :note
+                 WHERE answer_id = :answer_id'
+            );
+            $updateReportStmt->execute([
+                ':status' => $answerStatus === 'APPROVED' ? 'resolved' : 'rejected',
+                ':note' => $answerStatus === 'APPROVED'
+                    ? 'Approved by administrator'
+                    : 'Rejected by administrator',
+                ':answer_id' => $answerId,
             ]);
 
             synchronizeUserPoints($pdo, (int)$answer['user_id']);
@@ -713,6 +728,8 @@ $aiQueueSql = "
         me.ai_decision,
         me.ai_reason,
         me.ai_confidence,
+        me.detected_language,
+        me.translated_content,
         me.created_at AS submitted_at,
 
         a.answer_text,
@@ -750,7 +767,7 @@ $aiQueueSql = "
       AND (
           me.ai_decision = 'REJECTED'
           OR (
-              me.publication_status = 'PENDING'
+              me.publication_status IN ('PENDING', 'REJECTED')
               AND me.ai_decision IN ('REVIEW', 'FAILED')
           )
       )
@@ -1206,6 +1223,8 @@ $aiAnswers = $aiQueueStmt->fetchAll(PDO::FETCH_ASSOC);
                                             data-author-email="<?= e($aiAnswer['author_email'] ?: 'Email unavailable') ?>"
                                             data-ai-decision="<?= e($aiDecisionLabel) ?>"
                                             data-ai-reason="<?= e($aiAnswer['ai_reason'] ?: 'No AI reason was recorded.') ?>"
+                                            data-ai-language="<?= e($aiAnswer['detected_language'] ?: 'Unknown') ?>"
+                                            data-ai-translation="<?= e($aiAnswer['translated_content'] ?: '') ?>"
                                             data-ai-confidence="<?= is_numeric($aiAnswer['ai_confidence'] ?? null)
                                                 ? e(number_format((float)$aiAnswer['ai_confidence'] * 100, 1)) . '%'
                                                 : 'N/A' ?>"
@@ -1762,6 +1781,8 @@ $aiAnswers = $aiQueueStmt->fetchAll(PDO::FETCH_ASSOC);
                 <div class="detail-row"><strong>Author Email:</strong><span id="aiDetailAuthorEmail"></span></div>
                 <hr>
                 <div class="detail-row"><strong>AI Decision:</strong><span id="aiDetailDecision"></span></div>
+                <div class="detail-row"><strong>Detected Language:</strong><span id="aiDetailLanguage"></span></div>
+                <div class="detail-section"><strong>English Meaning / Translation:</strong><p id="aiDetailTranslation"></p></div>
                 <div class="detail-section"><strong>AI Reason:</strong><p id="aiDetailReason"></p></div>
                 <div class="detail-row"><strong>Confidence:</strong><span id="aiDetailConfidence"></span></div>
                 <div class="detail-row"><strong>Submitted:</strong><span id="aiDetailSubmitted"></span></div>
@@ -2171,6 +2192,8 @@ document.addEventListener('DOMContentLoaded', function () {
         aiDetailAuthor: 'author',
         aiDetailAuthorEmail: 'authorEmail',
         aiDetailDecision: 'aiDecision',
+        aiDetailLanguage: 'aiLanguage',
+        aiDetailTranslation: 'aiTranslation',
         aiDetailReason: 'aiReason',
         aiDetailConfidence: 'aiConfidence',
         aiDetailSubmitted: 'submitted',

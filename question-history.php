@@ -274,6 +274,7 @@ try {
                 SELECT COUNT(*)
                 FROM answers a
                 WHERE a.question_id = q.id
+                  AND a.publication_status = 'APPROVED'
             ) AS answer_count,
             COALESCE(
                 NULLIF(u.full_name, ''),

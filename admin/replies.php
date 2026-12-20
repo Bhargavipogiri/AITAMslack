@@ -20,7 +20,7 @@ unset($_SESSION['flash_message']);
 $status = is_string($_GET['status'] ?? null)
     ? $_GET['status']
     : 'APPROVED';
-$allowedStatuses = ['APPROVED', 'REJECTED', 'DELETED'];
+$allowedStatuses = ['APPROVED', 'PENDING', 'REJECTED', 'DELETED'];
 
 if (!in_array($status, $allowedStatuses, true)) {
     $status = 'APPROVED';
@@ -174,8 +174,11 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             if ($action !== 'restore' && $reply['deleted_at'] !== null) {
                 throw new RuntimeException('Deleted replies can only be restored.');
             }
-            if ($action === 'approve' && $reply['publication_status'] !== 'REJECTED') {
-                throw new RuntimeException('Only rejected replies can be approved.');
+            if (
+                $action === 'approve'
+                && !in_array($reply['publication_status'], ['REJECTED', 'PENDING'], true)
+            ) {
+                throw new RuntimeException('Only rejected or pending replies can be approved.');
             }
 
             if ($action === 'approve') {

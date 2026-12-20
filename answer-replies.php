@@ -5,6 +5,7 @@ define('BOOTSTRAP_API_REQUEST', true);
 require_once __DIR__ . '/includes/bootstrap.php';
 require_once __DIR__ . '/includes/ai_validation.php';
 require_once __DIR__ . '/includes/reply_helpers.php';
+require_once __DIR__ . '/includes/content_moderation.php';
 
 header('Content-Type: application/json; charset=utf-8');
 
@@ -100,6 +101,8 @@ function replyForResponse(PDO $pdo, int $replyId, ?int $currentUserId): ?array
          FROM answer_replies r
          LEFT JOIN users u ON u.user_id = r.user_id
          WHERE r.id = :id
+           AND r.publication_status = \'APPROVED\'
+           AND r.deleted_at IS NULL
          LIMIT 1'
     );
 
@@ -793,24 +796,180 @@ try {
     }
 
     if (($replyValidation['result'] ?? '') === 'API_ERROR') {
+        try {
+            db()->beginTransaction();
+            $insert = db()->prepare(
+                "INSERT INTO answer_replies
+                 (answer_id, user_id, parent_id, content, publication_status, submission_token)
+                 VALUES (:answer_id, :user_id, :parent_id, :content, 'PENDING', :submission_token)"
+            );
+            $insert->execute([
+                ':answer_id' => (int)$answerId,
+                ':user_id' => (int)$currentUserId,
+                ':parent_id' => $parentId,
+                ':content' => $content,
+                ':submission_token' => $submissionToken,
+            ]);
+            $replyId = (int)db()->lastInsertId();
+            db()->prepare(
+                "INSERT OR IGNORE INTO reported_replies
+                 (reply_id, reported_by, reason, report_description, report_status)
+                 VALUES (:reply_id, :reported_by, 'AI moderation', 'AI moderation was unavailable and administrator verification is required.', 'under_review')"
+            )->execute([
+                ':reply_id' => $replyId,
+                ':reported_by' => (int)$currentUserId,
+            ]);
+            recordModerationEvent(
+                db(),
+                'reply',
+                $replyId,
+                'AI',
+                'PENDING',
+                [
+                    'model' => $replyValidation['model'] ?? null,
+                    'api_status' => $replyValidation['api_status'] ?? 'request_failed',
+                    'moderation' => [
+                        'decision' => 'FAILED',
+                        'reason' => 'AI moderation was unavailable; administrator verification is required.',
+                        'confidence' => null,
+                        'violations' => ['moderation_unavailable'],
+                        'category' => 'Discussion',
+                        'detected_language' => moderationDetectedLanguage($content),
+                    ],
+                ],
+                null,
+                null,
+                ['detected_language' => moderationDetectedLanguage($content)]
+            );
+            db()->commit();
+        } catch (Throwable $storageError) {
+            if (db()->inTransaction()) db()->rollBack();
+            error_log('Reply manual-review storage failed: ' . get_class($storageError));
+        }
         replyJsonResponse([
             'ok' => false,
-            'error' => (string)($replyValidation['reason'] ??
-                collegeValidationUnavailableMessage(
-                    (string)($replyValidation['api_status'] ?? 'request_failed')
-                )),
+            'error' => 'Your reply has been withheld while moderation is temporarily unavailable. It will be reviewed by an administrator.',
         ], 503);
     }
 
-    if (($replyValidation['result'] ?? '') !== 'ACCEPT') {
+    if (($replyValidation['result'] ?? '') === 'REVIEW_REQUIRED') {
+        try {
+            db()->beginTransaction();
+            $insert = db()->prepare(
+                "INSERT INTO answer_replies
+                 (answer_id, user_id, parent_id, content, publication_status, submission_token)
+                 VALUES (:answer_id, :user_id, :parent_id, :content, 'PENDING', :submission_token)"
+            );
+            $insert->execute([
+                ':answer_id' => (int)$answerId,
+                ':user_id' => (int)$currentUserId,
+                ':parent_id' => $parentId,
+                ':content' => $content,
+                ':submission_token' => $submissionToken,
+            ]);
+            $replyId = (int)db()->lastInsertId();
+            db()->prepare(
+                "INSERT OR IGNORE INTO reported_replies
+                 (reply_id, reported_by, reason, report_description, report_status)
+                 VALUES (:reply_id, :reported_by, 'AI moderation', :description, 'under_review')"
+            )->execute([
+                ':reply_id' => $replyId,
+                ':reported_by' => (int)$currentUserId,
+                ':description' => substr((string)($replyValidation['reason'] ?? 'The reply requires administrator verification.'), 0, 2000),
+            ]);
+            recordModerationEvent(
+                db(),
+                'reply',
+                $replyId,
+                'AI',
+                'PENDING',
+                [
+                    'model' => $replyValidation['model'] ?? null,
+                    'api_status' => $replyValidation['api_status'] ?? 'ok',
+                    'moderation' => [
+                        'decision' => 'REVIEW',
+                        'reason' => (string)($replyValidation['reason'] ?? 'Administrator verification is required.'),
+                        'confidence' => null,
+                        'violations' => [$replyValidation['violation'] ?? 'review_required'],
+                        'category' => 'Discussion',
+                        'detected_language' => moderationDetectedLanguage($content),
+                    ],
+                ],
+                null,
+                null,
+                ['detected_language' => moderationDetectedLanguage($content)]
+            );
+            db()->commit();
+        } catch (Throwable $storageError) {
+            if (db()->inTransaction()) db()->rollBack();
+            error_log('Reply manual-review storage failed: ' . get_class($storageError));
+        }
+        replyJsonResponse([
+            'ok' => true,
+            'result' => 'review',
+            'error' => 'Your submission has been withheld because its meaning requires further review by the administrator. It has not been published.',
+        ], 202);
+    }
+
+    if (($replyValidation['result'] ?? '') === 'REJECT') {
         $replyType = (string)($replyValidation['reply_type'] ?? '');
-        $rejectionMessage = in_array(
-            $replyType,
-            ['SPAM', 'ABUSIVE', 'MALICIOUS'],
-            true
-        )
-            ? 'Your reply was rejected because it violates community guidelines.'
-            : 'Your reply is not relevant to this discussion. Please enter a relevant reply.';
+        try {
+            db()->beginTransaction();
+            $insert = db()->prepare(
+                "INSERT INTO answer_replies
+                 (answer_id, user_id, parent_id, content, publication_status, submission_token)
+                 VALUES (:answer_id, :user_id, :parent_id, :content, 'REJECTED', :submission_token)"
+            );
+            $insert->execute([
+                ':answer_id' => (int)$answerId,
+                ':user_id' => (int)$currentUserId,
+                ':parent_id' => $parentId,
+                ':content' => $content,
+                ':submission_token' => $submissionToken,
+            ]);
+            $replyId = (int)db()->lastInsertId();
+            db()->prepare(
+                "INSERT OR IGNORE INTO reported_replies
+                 (reply_id, reported_by, reason, report_description, report_status)
+                 VALUES (:reply_id, :reported_by, 'AI moderation', :description, 'rejected')"
+            )->execute([
+                ':reply_id' => $replyId,
+                ':reported_by' => (int)$currentUserId,
+                ':description' => substr((string)($replyValidation['reason'] ?? 'The reply was rejected by AI moderation.'), 0, 2000),
+            ]);
+            recordModerationEvent(
+                db(),
+                'reply',
+                $replyId,
+                'AI',
+                'REJECTED',
+                [
+                    'model' => $replyValidation['model'] ?? null,
+                    'api_status' => $replyValidation['api_status'] ?? 'ok',
+                    'moderation' => [
+                        'decision' => 'REJECTED',
+                        'reason' => (string)($replyValidation['reason'] ?? 'The reply was rejected by AI moderation.'),
+                        'confidence' => null,
+                        'violations' => [$replyValidation['violation'] ?? strtolower($replyType)],
+                        'category' => $replyType,
+                        'detected_language' => moderationDetectedLanguage($content),
+                    ],
+                ],
+                null,
+                null,
+                ['detected_language' => moderationDetectedLanguage($content)]
+            );
+            db()->commit();
+        } catch (Throwable $storageError) {
+            if (db()->inTransaction()) db()->rollBack();
+            error_log('AI-rejected reply storage failed: ' . get_class($storageError));
+        }
+        $rejectionMessage = match ($replyType) {
+            'SPAM' => 'Your reply was not published because it contains spam or promotional content.',
+            'MALICIOUS' => 'Your reply contains threatening or malicious language and cannot be published.',
+            'ABUSIVE' => 'Your reply contains abusive or offensive language. Please rewrite it respectfully.',
+            default => 'Your reply does not belong in this discussion. Please provide a relevant and respectful response.',
+        };
 
         replyJsonResponse([
             'ok' => false,

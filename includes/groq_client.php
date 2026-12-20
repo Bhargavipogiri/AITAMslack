@@ -7,12 +7,27 @@ function groqConfiguredApiKeys(): array
 {
     $keys = [];
     $seen = [];
-    $configuredValue = getenv('GROQ_API_KEY');
+    $configuredValue = getenv('GROQ_API_KEYS');
+    if (!is_string($configuredValue) || trim($configuredValue) === '') {
+        $configuredValue = getenv('GROQ_API_KEY');
+    }
+    if (!is_string($configuredValue) || trim($configuredValue) === '') {
+        $configuredValue = getenv('AI_API_KEYS');
+    }
     if (!is_string($configuredValue) || trim($configuredValue) === '') {
         return [];
     }
 
-    foreach (explode(',', $configuredValue) as $key) {
+    $configuredValue = trim((string)$configuredValue);
+    if (str_starts_with($configuredValue, '[')) {
+        $configuredValue = substr($configuredValue, 1);
+    }
+    $configuredValue = rtrim(trim($configuredValue), "];,\r\n");
+
+    foreach (preg_split('/[,\r\n]+/', $configuredValue) ?: [] as $key) {
+        $key = trim((string)$key);
+        $key = trim($key, " \t\n\r\0\x0B\"'");
+        $key = rtrim($key, ';');
         $key = trim($key);
         if ($key === '') {
             continue;

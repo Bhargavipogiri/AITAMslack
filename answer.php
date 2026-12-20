@@ -4,6 +4,7 @@ require_once __DIR__ . '/includes/bootstrap.php';
 require_once __DIR__ . '/includes/ai_helpers.php';
 require_once __DIR__ . '/includes/ai_validation.php';
 require_once __DIR__ . '/includes/user-points.php';
+require_once __DIR__ . '/includes/content_moderation.php';
 require_once __DIR__ . '/lesder-db.php';
 
 $databaseError = '';
@@ -561,14 +562,6 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $moderation,
             (string)($question['category'] ?? '')
         );
-        if (($answerDecision['result'] ?? '') === 'API_ERROR') {
-            $answerDecision = collegeDeterministicAnswerFallback(
-                (string)$question['question_title'],
-                (string)$question['question_description'],
-                $answerText,
-                (string)($question['category'] ?? '')
-            );
-        }
         if (!in_array(
             $answerDecision['result'] ?? null,
             ['ACCEPT', 'REJECT', 'REVIEW_REQUIRED', 'API_ERROR'],
@@ -584,15 +577,48 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         if (($answerDecision['result'] ?? '') === 'API_ERROR') {
             $validationStatus = (string)($answerDecision['api_status'] ??
                 $moderation['api_status'] ?? 'request_failed');
+            try {
+                $conn->beginTransaction();
+                $insert = $conn->prepare(
+                    "INSERT INTO answers
+                     (question_id, user_id, answer_text, submission_token, publication_status, created_at)
+                     VALUES (:question_id, :user_id, :answer_text, :submission_token, 'PENDING', NOW())"
+                );
+                $insert->execute([
+                    ':question_id' => $questionId,
+                    ':user_id' => $currentUserId,
+                    ':answer_text' => $answerText,
+                    ':submission_token' => $submissionToken,
+                ]);
+                $answerId = (int)$conn->lastInsertId();
+                moderationStoreReportedAnswer(
+                    $conn,
+                    $answerId,
+                    (int)$currentUserId,
+                    'AI moderation was temporarily unavailable. Administrator verification is required.',
+                    groqModerationFailure('answer', 'FAILED')
+                );
+                recordModerationEvent(
+                    $conn,
+                    'answer',
+                    $answerId,
+                    'AI',
+                    'PENDING',
+                    groqModerationFailure('answer', 'FAILED'),
+                    null,
+                    null,
+                    ['detected_language' => moderationDetectedLanguage($answerText)]
+                );
+                $conn->commit();
+            } catch (Throwable $storageError) {
+                if ($conn->inTransaction()) $conn->rollBack();
+                error_log('Answer manual-review storage failed: ' . get_class($storageError));
+            }
             error_log(
                 'Answer validation unavailable: ' .
                 $validationStatus
             );
-            $_SESSION['flash']['answer_submission_draft'] = [
-                'question_id' => (int)$questionId,
-                'answer_text' => $answerText,
-            ];
-            $message = 'AI validation could not be completed. Your answer was not submitted; your text is preserved. Please try again.';
+            $message = 'Your submission has been received and is awaiting administrator verification. It is not publicly visible yet.';
             if ($expectsJson) {
                 $respondAnswerJson(
                     503,
@@ -622,13 +648,57 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 ($moderation['moderation']['is_harmful'] ?? false) === true ||
                 ($moderation['moderation']['is_threatening'] ?? false) === true
             );
+            try {
+                $conn->beginTransaction();
+                $insert = $conn->prepare(
+                    "INSERT INTO answers
+                     (question_id, user_id, answer_text, submission_token, publication_status, created_at)
+                     VALUES (:question_id, :user_id, :answer_text, :submission_token, 'REJECTED', NOW())"
+                );
+                $insert->execute([
+                    ':question_id' => $questionId,
+                    ':user_id' => $currentUserId,
+                    ':answer_text' => $answerText,
+                    ':submission_token' => $submissionToken,
+                ]);
+                $answerId = (int)$conn->lastInsertId();
+                moderationStoreReportedAnswer(
+                    $conn,
+                    $answerId,
+                    (int)$currentUserId,
+                    (string)($answerDecision['explanation'] ?? 'The answer was rejected by AI moderation.'),
+                    $moderation
+                );
+                recordModerationEvent(
+                    $conn,
+                    'answer',
+                    $answerId,
+                    'AI',
+                    'REJECTED',
+                    $moderation,
+                    null,
+                    null,
+                    ['detected_language' => moderationDetectedLanguage($answerText)]
+                );
+                $conn->commit();
+            } catch (Throwable $storageError) {
+                if ($conn->inTransaction()) $conn->rollBack();
+                error_log('AI-rejected answer storage failed: ' . get_class($storageError));
+            }
+            $clearMessage = moderationClearRejectionMessage(
+                $moderation,
+                [
+                    'content_type' => 'answer',
+                    'incorrect_answer' => (
+                        ($moderation['moderation']['is_correct'] ?? null) === false
+                    ),
+                ]
+            );
             if ($expectsJson) {
                 $respondAnswerJson(
                     422,
                     'rejected',
-                    $isModerationViolation
-                        ? 'Your answer was rejected because it violates community guidelines.'
-                        : 'Your answer is not relevant to this question. Please provide a meaningful answer.',
+                    $clearMessage,
                     [],
                     (int)$questionId
                 );
@@ -638,8 +708,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 'answer_text' => $answerText,
             ];
             $_SESSION['flash']['answer_rejection_reason'] =
-                (string)($answerDecision['explanation'] ??
-                    'The answer was not relevant or sufficiently supported.');
+                $clearMessage;
             header('Location: ' . $buildAnswerUrl(
                 (int)$questionId,
                 $searchQuery,
@@ -767,6 +836,16 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             throw new RuntimeException('Answer insert did not affect exactly one row.');
         }
 
+        if ($publicationStatus === 'PENDING') {
+            moderationStoreReportedAnswer(
+                $conn,
+                $answerId,
+                (int)$currentUserId,
+                (string)($answerDecision['explanation'] ?? 'The answer requires administrator verification.'),
+                $moderation
+            );
+        }
+
         /*
          * RECORD AI MODERATION HISTORY
          */
@@ -777,7 +856,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $answerId,
             'AI',
             $publicationStatus,
-            $moderation
+            $moderation,
+            null,
+            null,
+            ['detected_language' => moderationDetectedLanguage($answerText)]
         );
         recordCollegeValidationResult(
             $conn,
@@ -811,10 +893,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $conn->commit();
         $submissionMessage = $publicationStatus === 'PENDING' &&
                 empty($moderation['ok'])
-            ? 'AI validation is temporarily unavailable. Your answer has been submitted for review.'
+            ? 'Your submission has been received and is awaiting administrator verification. It is not publicly visible yet.'
             : ($publicationStatus === 'APPROVED'
                 ? 'Your answer has been submitted successfully!'
-                : 'Your answer has been submitted for review.');
+                : 'Your answer has been received and is awaiting administrator verification. It is not publicly visible yet.');
         $redirectAfterSuccessfulAnswer(
             (string)$validation['category'],
             $publicationStatus === 'APPROVED'
@@ -1950,7 +2032,7 @@ body[data-theme="dark"] .page-btn.active {
             <?php elseif ($_GET['success'] === 'irrelevant'): ?>
                 Your answer does not address this question and was not submitted.
             <?php else: ?>
-                Your answer has been submitted for review.
+                Your answer has been received and is awaiting administrator verification. It is not publicly visible yet.
             <?php endif; ?>
         </div>
 
@@ -1970,7 +2052,7 @@ body[data-theme="dark"] .page-btn.active {
         <div class="message <?= e($validationNoticeClass) ?>" role="status">
             <?= e((string)($answerValidationNotice['message'] ??
                 ($validationNoticeResult === 'REVIEW_REQUIRED'
-                    ? 'Your answer has been submitted for review.'
+                    ? 'Your answer has been received and is awaiting administrator verification. It is not publicly visible yet.'
                     : ($answerValidationNotice['reason'] ?? 'Your answer has been submitted successfully.')))) ?>
         </div>
     <?php endif; ?>

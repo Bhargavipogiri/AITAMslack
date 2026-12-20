@@ -1,6 +1,11 @@
 <?php
 require_once __DIR__ . '/includes/bootstrap.php';
 
+// Hide deprecated notices on this page only.
+error_reporting(E_ALL & ~E_DEPRECATED & ~E_USER_DEPRECATED);
+
+// Your existing require_once statements continue below.
+
 /* =====================================
    ERROR REPORTING
 ===================================== */
@@ -29,6 +34,7 @@ if ($userId <= 0) {
 require_once __DIR__ . '/includes/ai_helpers.php';
 require_once __DIR__ . '/includes/ai_validation.php';
 require_once __DIR__ . '/includes/question_hashtags.php';
+require_once __DIR__ . '/includes/content_moderation.php';
 
 error_log('ASK QUESTION DEBUG: AI helpers loaded');
 
@@ -58,6 +64,116 @@ $textLength = static function (string $value): int {
     return function_exists('mb_strlen')
         ? mb_strlen($value, 'UTF-8')
         : strlen($value);
+};
+
+$questionIntentPrecheck = static function (string $text): array {
+    $text = trim($text);
+    $normalized = function_exists('mb_strtolower')
+        ? mb_strtolower($text, 'UTF-8')
+        : strtolower($text);
+
+    if (function_exists('Normalizer') && class_exists('Normalizer')) {
+        $unicodeNormalized = Normalizer::normalize($normalized, Normalizer::FORM_C);
+        if (is_string($unicodeNormalized)) {
+            $normalized = $unicodeNormalized;
+        }
+    }
+
+    $normalized = preg_replace('/[\p{Z}\p{Cc}\p{Cf}]+/u', ' ', $normalized) ?? $normalized;
+    $normalized = preg_replace('/([A-Za-z])\1{2,}/', '$1', $normalized) ?? $normalized;
+    $normalized = trim(preg_replace('/\s+/u', ' ', $normalized) ?? $normalized);
+    $compact = preg_replace('/[^a-z0-9]/', '', $normalized) ?? $normalized;
+
+    $collegeTarget = preg_match(
+        '/\b(?:aitam|college|clg|avishkar|faculty|students?|management|principal|hod|department|buses?|hostel|library)\b/u',
+        $normalized
+    ) === 1;
+
+    $personalNegative = (
+        preg_match('/\b(?:bagodhu|bagovu|bagodu|nachavu|nachadhu|nachaledhu|ledhu|ledu|assalu|bekar|ghatiya|worst|pathetic|bad|useless|garbage)\b/u', $normalized) === 1
+        && preg_match('/\b(?:join|joining|chese|chesetunnaru|nachadhu|ledhu|ledu|bagodhu|bagodu)\b/u', $normalized) === 1
+    );
+
+    $abusiveSlang = (
+        preg_match('/\b(?:dobbi|pedda bokka|bokka|lanja|lanjakodaka|madarchod|motherfucker|fuck|idiot|stupid|bitch|whore)\b/u', $normalized) === 1
+        || str_contains($compact, 'dobbi')
+        || str_contains($compact, 'bokka')
+    );
+
+    $targetedInsult = (
+        $collegeTarget
+        && preg_match('/\b(?:worst|useless|garbage|fraud|fake|pathetic|corrupt|stupid|idiot|dirty|shameful|nonsense|bloody|bakwas|bekar|ghatiya|bagodhu|bagodu|nachadhu|nachaledhu)\b/u', $normalized) === 1
+    );
+
+    $negativeRant = (
+        preg_match('/\b(?:andharu|all|everyone)\b/u', $normalized) === 1
+        && preg_match('/\b(?:dobbi|dobi|corrupt|dirty|fraud|stupid|waste|nonsense)\b/u', $normalized) === 1
+    );
+    $negativeEventOrCollege = (
+        preg_match('/\b(?:aitam|college|clg|collage|avishkar|event|events|programme|program)\b/u', $normalized) === 1
+        && preg_match('/\b(?:bagovu|bagodhu|bagodu|nachavu|nachadhu|nachaledhu|bokka|pedda|worst|bad|waste|useless|bekar|ghatiya|baledhu|baledhu)\b/u', $normalized) === 1
+    );
+
+    $bokkaLaClaim = preg_match(
+        '/\b(?:aitam|college|avishkar|faculty|management)\b.{0,80}\b(?:bokka|bokka la|garbage|worst|bagodhu|bagodu)\b/u',
+        $normalized
+    ) === 1;
+    $negativeEventClaim = (
+        preg_match('/\b(?:avishkar|event|programme|program|festival)\b/u', $normalized) === 1
+        && preg_match('/\b(?:bagodhu|bagodu|nachadhu|nachaledhu|worst|bad|useless|pathetic|bekar|ghatiya)\b/u', $normalized) === 1
+    );
+
+    if ($abusiveSlang) {
+        return [
+            'matched' => true,
+            'violation' => 'abusive_or_vulgar',
+            'reason' => 'Abusive or vulgar language is not allowed.',
+        ];
+    }
+    if ($bokkaLaClaim) {
+        return [
+            'matched' => true,
+            'violation' => 'disrespectful_claim',
+            'reason' => 'The question uses disrespectful wording or presents an unsupported negative claim.',
+        ];
+    }
+    if ($negativeEventOrCollege) {
+        return [
+            'matched' => true,
+            'violation' => 'negative_college_or_event',
+            'reason' => 'The statement negatively disparages AITAM, a college event, or college community rather than asking a respectful information question.',
+        ];
+    }
+    if ($negativeEventClaim) {
+        return [
+            'matched' => true,
+            'violation' => 'negative_event_statement',
+            'reason' => 'The statement disparages a college event or programme rather than asking a genuine or constructive question.',
+        ];
+    }
+    if ($personalNegative) {
+        return [
+            'matched' => true,
+            'violation' => 'personal_negative_statement',
+            'reason' => 'This is a personal negative statement without a genuine college-related request.',
+        ];
+    }
+    if ($negativeRant) {
+        return [
+            'matched' => true,
+            'violation' => 'insulting_negative_rant',
+            'reason' => 'The statement makes a disrespectful generalization or insulting accusation.',
+        ];
+    }
+    if ($targetedInsult) {
+        return [
+            'matched' => true,
+            'violation' => 'targeted_insult',
+            'reason' => 'The question insults or damages the reputation of AITAM or its community.',
+        ];
+    }
+
+    return ['matched' => false];
 };
 
 /* =====================================
@@ -152,12 +268,73 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             /* AI validation must approve both the title and description before saving. */
 
             if (groqRateLimitAllowed($userId, 'question')) {
-                $moderation = moderateQuestion(
+                $pairPrecheck = moderationValidateQuestionPair(
                     $old['title'],
-                    $old['body'],
-                    [],
-                    $selectedCategory
+                    $old['body']
                 );
+                $localPrecheck = $pairPrecheck['decision'] === 'REJECT'
+                    ? [
+                        'matched' => true,
+                        'violation' => 'title_description_validation',
+                        'reason' => (string)$pairPrecheck['reason'],
+                        'title_relevant' => (bool)$pairPrecheck['title_relevant'],
+                        'description_relevant' => (bool)$pairPrecheck['description_relevant'],
+                        'title_meaningful' => (bool)$pairPrecheck['title_meaningful'],
+                        'description_meaningful' => (bool)$pairPrecheck['description_meaningful'],
+                        'title_description_related' => (bool)$pairPrecheck['topic_match'],
+                        'contains_unrelated_question' => !(bool)$pairPrecheck['topic_match'],
+                        'title_abusive' => (bool)$pairPrecheck['title_abusive'],
+                        'description_abusive' => (bool)$pairPrecheck['description_abusive'],
+                    ]
+                    : $questionIntentPrecheck(
+                        $old['title'] . "\n" . $old['body']
+                    );
+                if (!empty($localPrecheck['matched'])) {
+                    $moderation = [
+                        'ok' => true,
+                        'api_status' => 'local_semantic_precheck',
+                        'model' => 'multilingual-local-precheck',
+                        'moderation' => [
+                            'content_type' => 'question',
+                            'decision' => 'REJECTED',
+                            'validation_decision' => 'REJECT',
+                            'category' => collegeKnowledgeBaseCategory($selectedCategory) === 'CAMPUS_LIFE'
+                                ? 'Campus Life'
+                                : ucfirst(strtolower((string)collegeKnowledgeBaseCategory($selectedCategory))),
+                            'confidence' => 0.96,
+                            'reason' => (string)$localPrecheck['reason'],
+                            'violations' => [(string)$localPrecheck['violation']],
+                            'is_college_related' => false,
+                            'is_relevant_to_selected_category' => false,
+                            'is_meaningful' => false,
+                            'is_spam' => false,
+                            'is_vulgar' => $localPrecheck['violation'] === 'abusive_or_vulgar',
+                            'is_abusive' => in_array(
+                                $localPrecheck['violation'],
+                                ['abusive_or_vulgar', 'disrespectful_claim', 'targeted_insult', 'negative_college_or_event', 'negative_event_statement'],
+                                true
+                            ),
+                            'is_hateful' => false,
+                            'is_threatening' => false,
+                            'is_harassing' => false,
+                            'title_relevant' => (bool)($localPrecheck['title_relevant'] ?? false),
+                            'description_relevant' => (bool)($localPrecheck['description_relevant'] ?? false),
+                            'title_meaningful' => (bool)($localPrecheck['title_meaningful'] ?? false),
+                            'description_meaningful' => (bool)($localPrecheck['description_meaningful'] ?? false),
+                            'title_description_related' => (bool)($localPrecheck['title_description_related'] ?? false),
+                            'contains_unrelated_question' => (bool)($localPrecheck['contains_unrelated_question'] ?? false),
+                            'title_abusive' => (bool)($localPrecheck['title_abusive'] ?? false),
+                            'description_abusive' => (bool)($localPrecheck['description_abusive'] ?? false),
+                        ],
+                    ];
+                } else {
+                    $moderation = moderateQuestion(
+                        $old['title'],
+                        $old['body'],
+                        [],
+                        $selectedCategory
+                    );
+                }
             } else {
                 $moderation = groqModerationFailure(
                     'question',
@@ -177,26 +354,135 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             /* Save only an explicit AI acceptance. */
 
             if (($questionDecision['result'] ?? '') === 'API_ERROR') {
-                $errors[] = 'AI validation could not be completed. Your question was not submitted; your text is preserved. Please try again.';
+                try {
+                    $connection->beginTransaction();
+                    $insert = $connection->prepare(
+                        "INSERT INTO questions
+                         (user_id, question_title, question_description, category, status, publication_status, created_at)
+                         VALUES (:user_id, :title, :description, :category, 'Pending', 'PENDING', NOW())"
+                    );
+                    $insert->execute([
+                        ':user_id' => $userId,
+                        ':title' => $old['title'],
+                        ':description' => $old['body'],
+                        ':category' => $selectedCategory,
+                    ]);
+                    $questionId = (int)$connection->lastInsertId();
+                    moderationStoreReportedQuestion(
+                        $connection,
+                        $questionId,
+                        $userId,
+                        'AI moderation was unavailable; the submission requires administrator review.',
+                        groqModerationFailure('question', 'FAILED')
+                    );
+                    recordModerationEvent(
+                        $connection,
+                        'question',
+                        $questionId,
+                        'AI',
+                        'PENDING',
+                        groqModerationFailure('question', 'FAILED'),
+                        null,
+                        null,
+                        ['detected_language' => moderationDetectedLanguage($old['title'] . ' ' . $old['body'])]
+                    );
+                    $connection->commit();
+                } catch (Throwable $storageError) {
+                    if ($connection->inTransaction()) {
+                        $connection->rollBack();
+                    }
+                    error_log('Question moderation-review storage failed: ' . get_class($storageError));
+                }
+                $errors[] = 'AI moderation is temporarily unavailable. Your question was withheld for administrator review.';
             } elseif (($questionDecision['result'] ?? '') === 'REJECT') {
-                $moderationResult = $moderation['moderation'] ?? [];
-                $containsAbuse = is_array($moderationResult) && (
-                    ($moderationResult['is_vulgar'] ?? false) === true ||
-                    ($moderationResult['is_abusive'] ?? false) === true ||
-                    ($moderationResult['is_hateful'] ?? false) === true ||
-                    ($moderationResult['is_threatening'] ?? false) === true ||
-                    ($moderationResult['is_harassing'] ?? false) === true
+                try {
+                    $connection->beginTransaction();
+                    $insert = $connection->prepare(
+                        "INSERT INTO questions
+                         (user_id, question_title, question_description, category, status, publication_status, created_at)
+                         VALUES (:user_id, :title, :description, :category, 'Pending', 'REJECTED', NOW())"
+                    );
+                    $insert->execute([
+                        ':user_id' => $userId,
+                        ':title' => $old['title'],
+                        ':description' => $old['body'],
+                        ':category' => $selectedCategory,
+                    ]);
+                    $questionId = (int)$connection->lastInsertId();
+                    moderationStoreReportedQuestion(
+                        $connection,
+                        $questionId,
+                        $userId,
+                        (string)($questionDecision['explanation'] ?? 'The question was rejected by AI moderation.'),
+                        $moderation
+                    );
+                    recordModerationEvent(
+                        $connection,
+                        'question',
+                        $questionId,
+                        'AI',
+                        'REJECTED',
+                        $moderation,
+                        null,
+                        null,
+                        ['detected_language' => moderationDetectedLanguage($old['title'] . ' ' . $old['body'])]
+                    );
+                    $connection->commit();
+                } catch (Throwable $storageError) {
+                    if ($connection->inTransaction()) {
+                        $connection->rollBack();
+                    }
+                    error_log('Rejected question storage failed: ' . get_class($storageError));
+                }
+                $errors[] = moderationClearRejectionMessage(
+                    $moderation,
+                    ['content_type' => 'question']
                 );
-                $errors[] = $containsAbuse
-                    ? 'Your question contains inappropriate or abusive language. Please remove those words and try again.'
-                    : 'Your question must be clear and related to one of the AITAM categories. ' .
-                        ($questionDecision['explanation'] ?? '');
 
-            } else {
+            } elseif (($questionDecision['result'] ?? '') === 'REVIEW_REQUIRED') {
+                try {
+                    $connection->beginTransaction();
+                    $insert = $connection->prepare(
+                        "INSERT INTO questions
+                         (user_id, question_title, question_description, category, status, publication_status, created_at)
+                         VALUES (:user_id, :title, :description, :category, 'Pending', 'PENDING', NOW())"
+                    );
+                    $insert->execute([
+                        ':user_id' => $userId,
+                        ':title' => $old['title'],
+                        ':description' => $old['body'],
+                        ':category' => $selectedCategory,
+                    ]);
+                    $questionId = (int)$connection->lastInsertId();
+                    moderationStoreReportedQuestion(
+                        $connection,
+                        $questionId,
+                        $userId,
+                        (string)($questionDecision['explanation'] ?? 'The question requires administrator review.'),
+                        $moderation
+                    );
+                    recordModerationEvent(
+                        $connection,
+                        'question',
+                        $questionId,
+                        'AI',
+                        'PENDING',
+                        $moderation,
+                        null,
+                        null,
+                        ['detected_language' => moderationDetectedLanguage($old['title'] . ' ' . $old['body'])]
+                    );
+                    $connection->commit();
+                } catch (Throwable $storageError) {
+                    if ($connection->inTransaction()) {
+                        $connection->rollBack();
+                    }
+                    error_log('Question review storage failed: ' . get_class($storageError));
+                }
+                $errors[] = 'AI moderation requires administrator review. Your question was not submitted.';
+            } elseif (($questionDecision['result'] ?? '') === 'ACCEPT') {
 
-                $publicationStatus = ($questionDecision['result'] ?? '') === 'ACCEPT'
-                    ? 'APPROVED'
-                    : 'PENDING';
+                $publicationStatus = 'APPROVED';
                 $moderationCategory = collegeKnowledgeBaseCategory(
                     (string)($moderation['moderation']['category'] ?? '')
                 );
@@ -276,6 +562,16 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     );
                 }
 
+                if ($publicationStatus === 'PENDING') {
+                    moderationStoreReportedQuestion(
+                        $connection,
+                        $questionId,
+                        $userId,
+                        (string)($questionDecision['explanation'] ?? 'The question requires administrator verification.'),
+                        $moderation
+                    );
+                }
+
                 generateAndStoreQuestionHashtags(
                     $connection,
                     $questionId,
@@ -292,7 +588,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     $questionId,
                     'AI',
                     $publicationStatus,
-                    $moderation
+                    $moderation,
+                    null,
+                    null,
+                    ['detected_language' => moderationDetectedLanguage($old['title'] . ' ' . $old['body'])]
                 );
 
                 /* RECORD COLLEGE VALIDATION */
@@ -314,7 +613,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     'success',
                     $publicationStatus === 'APPROVED'
                         ? 'Question submitted successfully!'
-                        : 'Your question was submitted for moderator review.'
+                        : 'Your submission has been received and is awaiting administrator verification. It is not publicly visible yet.'
                 );
 
                 redirect('question-history.php');

@@ -32,7 +32,7 @@ for ($index = 0, $lineCount = count($lines); $index < $lineCount; $index++) {
     $name = trim(substr($line, 0, $separator));
     $value = trim(substr($line, $separator + 1));
 
-    if ($name === 'GROQ_API_KEY') {
+    if (in_array($name, ['GROQ_API_KEYS', 'GROQ_API_KEY', 'AI_API_KEYS'], true)) {
         while (str_ends_with($value, ',') && $index + 1 < $lineCount) {
             $index++;
             $value .= trim($lines[$index]);

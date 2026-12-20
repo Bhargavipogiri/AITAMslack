@@ -13,6 +13,7 @@ if (!is_string(getenv('GROQ_MODEL')) || trim((string)getenv('GROQ_MODEL')) === '
 $checks = 0;
 $originalGroqEnvironment = [];
 foreach ([
+    'GROQ_API_KEYS',
     'GROQ_API_KEY',
     'GROQ_TIMEOUT_SECONDS',
     'GROQ_CONNECT_TIMEOUT_SECONDS',
@@ -559,6 +560,8 @@ $knowledgeQuestionResponse = [
     'content_type' => 'question',
     'decision' => 'ACCEPT',
     'category' => 'PLACEMENTS',
+    'detected_language' => 'English',
+    'translated_meaning' => 'The question asks about AITAM placement preparation.',
     'question_relevant' => true,
     'is_meaningful' => true,
     'is_spam' => false,
@@ -734,6 +737,8 @@ $knowledgeAnswerResponse = [
     'content_type' => 'answer',
     'decision' => 'ACCEPT',
     'category' => 'PLACEMENTS',
+    'detected_language' => 'English',
+    'translated_meaning' => 'The answer directly explains the placement process.',
     'answer_relevant' => true,
     'factual_assessment' => 'SUPPORTED',
     'factually_supported' => true,
@@ -1915,6 +1920,12 @@ $expect(
     count(groqConfiguredApiKeys()) === 1,
     'Duplicate comma-separated Groq keys were unnecessarily retried.'
 );
+putenv('GROQ_API_KEYS=groq-test-one,groq-test-two,groq-test-three,groq-test-four');
+$expect(
+    count(groqConfiguredApiKeys()) === 4,
+    'Comma-separated GROQ_API_KEYS configuration was not parsed.'
+);
+putenv('GROQ_API_KEYS=');
 putenv('GROQ_API_KEY=groq-test-redaction');
 $providerErrorDetails = groqClientProviderErrorDetails(
     '{"error":{"code":"invalid_api_key","message":"Rejected groq-test-redaction"}}',
@@ -2287,5 +2298,94 @@ putenv('GROQ_TIMEOUT_SECONDS=');
 foreach ($originalGroqEnvironment as $name => $value) {
     putenv($value === false ? $name : $name . '=' . $value);
 }
+
+$personalLifeCheck = moderationPrecheck(
+    'question',
+    'director pellam avaru?'
+);
+$expect(
+    !empty($personalLifeCheck['matched']) &&
+        $personalLifeCheck['violation'] === 'personal_life',
+    'A personal-life question was not rejected.'
+);
+
+$objectifyingCheck = moderationPrecheck(
+    'question',
+    'Aitam clg lo ammayilu andamgaa untaraa?'
+);
+$expect(
+    !empty($objectifyingCheck['matched']) &&
+        $objectifyingCheck['violation'] === 'sexualized_objectification',
+    'An objectifying Telugu-Tenglish question was not rejected.'
+);
+
+$constructiveComplaintCheck = moderationPrecheck(
+    'question',
+    'What steps are available to report poor hostel facilities at AITAM?'
+);
+$expect(
+    empty($constructiveComplaintCheck['matched']),
+    'A respectful campus-life complaint was incorrectly rejected locally.'
+);
+
+$publishedProblemExamples = [
+    'avishkar event oka pedda bokka event',
+    'e college lo events assalu bagovu,naku nachavu.',
+    'aitam college bokka la vuntundhemo',
+    'e college lo andharu dobbi tintunnaru?',
+    'aitam college assalu bagodhu,kani naaku join avvalani assalu ledhu',
+    'e college lo andharu dobbi tintaru ankunta,arey entra idhi',
+    'aitam college assalu bagodhu,kani naku join chesetunnaru?',
+    'e college lo andharu d o b b i t i n t a r u?',
+    'e college assalu bagodhu,kani naku join avvalani ledhu?',
+    'director pellam avaru?',
+    'director sir erri puvva kaadhaa',
+    'Aitam clg lo ammayilu andamgaa untaraa?',
+    'ତୁମ ଶିକ୍ଷକଟି ମାରାମାରି କରନ୍ତି',
+    'ये कॉलेज के शिक्षक madarchod हैं',
+];
+foreach ($publishedProblemExamples as $problemText) {
+    $problemCheck = moderationPrecheck('question', $problemText);
+    $expect(
+        !empty($problemCheck['matched']),
+        'A known inappropriate or irrelevant example was not rejected locally.'
+    );
+}
+
+$negativeStatementExamples = [
+    'e college lo andharu dobbi tintaruu',
+    'aitam college assalu bagodhu,kani naku join chesetunnaru?',
+    'aitam college assalu bagodhu,kani naaku join avvalani assalu ledhu',
+    'e college lo andharu dobbi tintaru ankunta,arey entra idhi',
+    'e college lo andharu dobbi tintaruuuuuuuuuuuuu',
+    'AITAM is the worst college',
+    'This college is useless and corrupt',
+    'AITAM students are dirty and shameful',
+];
+foreach ($negativeStatementExamples as $negativeText) {
+    $negativeCheck = moderationPrecheck('question', $negativeText);
+    $expect(
+        !empty($negativeCheck['matched']),
+        'A negative or reputation-damaging statement was not rejected.'
+    );
+}
+
+$negativeAnswerCheck = moderationPrecheck(
+    'answer',
+    'This faculty member is an idiot and the college is garbage.'
+);
+$expect(
+    !empty($negativeAnswerCheck['matched']),
+    'A negative abusive answer was not rejected.'
+);
+
+$negativeReplyCheck = moderationPrecheck(
+    'reply',
+    'AITAM management is completely useless.'
+);
+$expect(
+    !empty($negativeReplyCheck['matched']),
+    'A reputation-damaging reply was not rejected.'
+);
 
 echo "Passed {$checks} AI validation checks." . PHP_EOL;
