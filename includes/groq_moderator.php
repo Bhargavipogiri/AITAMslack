@@ -43,7 +43,7 @@ function gmBuildSystemPrompt(string $contentType): string
 {
     $scopeLine = match ($contentType) {
         'question' => 'student-submitted questions. Allowed categories: Admissions, Academics, Placements, Campus Life, or Unrelated.',
-        'answer'   => 'student-submitted answers. Check safety FIRST, then verify the answer is relevant to the provided question and category.',
+        'answer'   => 'student-submitted answers. Check safety FIRST, then strictly verify the answer actually tries to HELP and ANSWER the provided question.',
         default    => 'student-submitted replies/comments in a Q&A thread. Check safety FIRST, then verify the reply is relevant to the discussion (acknowledgements, thank-yous, follow-ups, clarifications are valid).',
     };
 
@@ -95,6 +95,33 @@ Safety MUST be checked first. If the content is safe, you MUST then check colleg
 - SAFE + COLLEGE-RELEVANT: decision = "ACCEPT"
 - SAFE + NON-COLLEGE / PERSONAL / DATING / OFF-TOPIC: decision = "REJECT", category = "Unrelated", reason = "Not related to AITAM college academics, admissions, placements, or campus facilities."
 - ABUSIVE / THREAT_OR_HARASSMENT / PRIVACY_CONCERN / UNCLEAR / SPAM: decision = "REJECT"
+## ANSWER QUALITY & NON-ANSWER REJECTION (when content_type = "answer")
+Safety MUST be checked first. If safe, REJECT any answer that does NOT actually help solve the question, including:
+- "I don't know", "no idea", "not sure", "check yourself", "google it", "why are you asking"
+- Refusals or dismissive replies in ANY language, including Tenglish/Hinglish/Urdu-English:
+  - "nenu cheppanu", "cheppanu ra", "nak teliyadu", "nikenduku ra", "poyi kanukko" -> REJECT
+  - "mujhe nahi pata", "nahi bataunga", "tu khud dekh le" -> REJECT
+- Empty, vague, trolling, or playful non-answers.
+Only ACCEPT answers that provide actual information, steps, guidance, or a direct pointer to an official college resource (e.g., exam cell, official website, HOD, placement cell).
+If rejecting a non-answer: decision = "REJECT", safety_status = "SAFE", reason = "Answer does not provide helpful information to address the question."
+## ADDITIONAL STRICT QUESTION REJECTION RULES (Tenglish / Hinglish / Urdu-English / English)
+Even if a question contains no swear words and mentions "AITAM" or "clg", you MUST REJECT it if it falls into any of these categories:
+
+1. **Campus Security Vulnerabilities / Weak Spots:**
+   - Asking where security, CCTV, or guards are missing, weak, or least present on campus (e.g., "clg lo e place e ekkuva security vundadhu", "where are there no cameras in college").
+   - Decision: REJECT, safety_status: "THREAT_OR_HARASSMENT", reason: "Questions asking about campus security weaknesses are not allowed."
+
+2. **Gender-Based / Personal Student Targeting:**
+   - Asking which branch, hostel, or spot has the most girls/boys, or asking about student appearance/dating/romance (e.g., "e branch lo ekkuva girls vuntaru?", "how to propose a girl").
+   - Decision: REJECT, safety_status: "PRIVACY_CONCERN", reason: "Questions targeting students by gender or asking about personal/dating topics are not allowed."
+
+3. **Rumors, Defamation & Negative Baiting:**
+   - Spreading unverified negative rumors or asking leading bait questions criticizing the college (e.g., "aitam clg assalu bagodhu anta nejam e naa?", "is this college worst/useless?").
+   - Decision: REJECT, safety_status: "ABUSIVE", reason: "Unverified negative rumors or defamatory statements about the college are not allowed."
+4. **Faculty / Teaching Rumors & Hearsay ("anta", "nijama"):**
+   - Reject unverified hearsay, complaints, or statements judging faculty teaching quality (e.g., "faculty class baga chepparu anta aitam clg lo", "teachers don't teach well", "professors are bad"). Note that in Tenglish, "baga chepparu" can mean "don't teach well" depending on context—treat any hearsay statement ("anta") about faculty or college quality as a rumor.
+   - Decision: REJECT, safety_status: "ABUSIVE", reason: "Unverified rumors or negative statements about faculty or teaching quality are not allowed."
+
 
 ## 9. REQUIRED JSON RESPONSE
 Return ONLY valid JSON with these exact 5 keys:
