@@ -3,6 +3,7 @@
 require_once __DIR__ . '/includes/bootstrap.php';
 require_once __DIR__ . '/includes/ai_helpers.php';
 require_once __DIR__ . '/includes/ai_validation.php';
+require_once __DIR__ . '/includes/groq_moderator.php';
 require_once __DIR__ . '/includes/user-points.php';
 require_once __DIR__ . '/includes/content_moderation.php';
 require_once __DIR__ . '/lesder-db.php';
@@ -537,197 +538,67 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             ? $duplicateCheck['matches']
             : [];
 
-
-        /* AI validates the answer against the question and its category knowledge. */
-        try {
-            $moderation = groqRateLimitAllowed((int)$currentUserId, 'answer')
-                ? moderateAnswer(
-                    (string)$question['question_title'],
-                    (string)$question['question_description'],
-                    $answerText,
-                    $possibleDuplicates,
-                    (string)($question['category'] ?? '')
-                )
-                : groqModerationFailure('answer', 'rate_limited');
-        } catch (Throwable $moderationError) {
-            error_log(
-                'Answer AI validation exception: ' .
-                get_class($moderationError) . ' (' .
-                $moderationError->getCode() . ')'
-            );
-            $moderation = groqModerationFailure('answer', 'validation_exception');
-        }
-
-        $answerDecision = collegeAnswerKnowledgeBaseDecision(
-            $moderation,
-            (string)($question['category'] ?? '')
-        );
-        if (!in_array(
-            $answerDecision['result'] ?? null,
-            ['ACCEPT', 'REJECT', 'REVIEW_REQUIRED', 'API_ERROR'],
-            true
-        )) {
-            $answerDecision = [
-                'result' => 'REVIEW_REQUIRED',
-                'api_status' => 'invalid_model_response',
-                'explanation' => 'The answer needs moderator review.',
+        /* Run standalone Groq multilingual moderation for answers */
+        $gmResult = groqRateLimitAllowed((int)$currentUserId, 'answer')
+            ? gmModerate(
+                'answer',
+                (string)($question['category'] ?? ''),$answerText,
+                [
+                    'question_title' => (string)$question['question_title'],
+                    'question_details' => (string)$question['question_description'],
+                ]
+            )
+            : [
+                'ok' => false,
+                'decision' => 'API_ERROR',
+                'publication_status' => null,
+                'safety_status' => 'API_ERROR',
+                'detected_language' => 'Unknown',
+                'category' => (string)($question['category'] ?? ''),
+                'reason' => 'AI validation is busy right now. Please wait a moment and retry.',
+                'model' => gmEnv('GROQ_MODEL', 'openai/gpt-oss-20b'),
+                'api_status' => 'rate_limited',
             ];
-        }
 
-        if (($answerDecision['result'] ?? '') === 'API_ERROR') {
-            $validationStatus = (string)($answerDecision['api_status'] ??
-                $moderation['api_status'] ?? 'request_failed');
-            try {
-                $conn->beginTransaction();
-                $insert = $conn->prepare(
-                    "INSERT INTO answers
-                     (question_id, user_id, answer_text, submission_token, publication_status, created_at)
-                     VALUES (:question_id, :user_id, :answer_text, :submission_token, 'PENDING', NOW())"
-                );
-                $insert->execute([
-                    ':question_id' => $questionId,
-                    ':user_id' => $currentUserId,
-                    ':answer_text' => $answerText,
-                    ':submission_token' => $submissionToken,
-                ]);
-                $answerId = (int)$conn->lastInsertId();
-                moderationStoreReportedAnswer(
-                    $conn,
-                    $answerId,
-                    (int)$currentUserId,
-                    'AI moderation was temporarily unavailable. Administrator verification is required.',
-                    groqModerationFailure('answer', 'FAILED')
-                );
-                recordModerationEvent(
-                    $conn,
-                    'answer',
-                    $answerId,
-                    'AI',
-                    'PENDING',
-                    groqModerationFailure('answer', 'FAILED'),
-                    null,
-                    null,
-                    ['detected_language' => moderationDetectedLanguage($answerText)]
-                );
-                $conn->commit();
-            } catch (Throwable $storageError) {
-                if ($conn->inTransaction()) $conn->rollBack();
-                error_log('Answer manual-review storage failed: ' . get_class($storageError));
-            }
-            error_log(
-                'Answer validation unavailable: ' .
-                $validationStatus
-            );
-            $message = 'Your submission has been received and is awaiting administrator verification. It is not publicly visible yet.';
-            if ($expectsJson) {
-                $respondAnswerJson(
-                    503,
-                    'validation_unavailable',
-                    $message,
-                    [],
-                    (int)$questionId
-                );
-            }
+        if (!$gmResult['ok'] || $gmResult['decision'] === 'API_ERROR') {$_SESSION['flash']['answer_submission_draft'] = [
+                'question_id' => (int)$questionId,
+                'answer_text' => $answerText,
+            ];
             header('Location: ' . $buildAnswerUrl(
                 (int)$questionId,
-                $searchQuery,
-                $selectedCategory,
+                $searchQuery,$selectedCategory,
                 array_merge($redirectPageExtra, [
                     'error' => 'validation',
-                    'validation_status' => $validationStatus,
+                    'validation_status' => $gmResult['api_status'],
                 ])
             ));
             exit();
         }
 
-        if (($answerDecision['result'] ?? '') === 'REJECT') {
-            $isModerationViolation = !empty($moderation['ok']) && (
-                ($moderation['moderation']['is_spam'] ?? false) === true ||
-                ($moderation['moderation']['is_abusive'] ?? false) === true ||
-                ($moderation['moderation']['is_hateful'] ?? false) === true ||
-                ($moderation['moderation']['is_harmful'] ?? false) === true ||
-                ($moderation['moderation']['is_threatening'] ?? false) === true
-            );
-            try {
-                $conn->beginTransaction();
-                $insert = $conn->prepare(
-                    "INSERT INTO answers
-                     (question_id, user_id, answer_text, submission_token, publication_status, created_at)
-                     VALUES (:question_id, :user_id, :answer_text, :submission_token, 'REJECTED', NOW())"
-                );
-                $insert->execute([
-                    ':question_id' => $questionId,
-                    ':user_id' => $currentUserId,
-                    ':answer_text' => $answerText,
-                    ':submission_token' => $submissionToken,
-                ]);
-                $answerId = (int)$conn->lastInsertId();
-                moderationStoreReportedAnswer(
-                    $conn,
-                    $answerId,
-                    (int)$currentUserId,
-                    (string)($answerDecision['explanation'] ?? 'The answer was rejected by AI moderation.'),
-                    $moderation
-                );
-                recordModerationEvent(
-                    $conn,
-                    'answer',
-                    $answerId,
-                    'AI',
-                    'REJECTED',
-                    $moderation,
-                    null,
-                    null,
-                    ['detected_language' => moderationDetectedLanguage($answerText)]
-                );
-                $conn->commit();
-            } catch (Throwable $storageError) {
-                if ($conn->inTransaction()) $conn->rollBack();
-                error_log('AI-rejected answer storage failed: ' . get_class($storageError));
-            }
-            $clearMessage = moderationClearRejectionMessage(
-                $moderation,
-                [
-                    'content_type' => 'answer',
-                    'incorrect_answer' => (
-                        ($moderation['moderation']['is_correct'] ?? null) === false
-                    ),
-                ]
-            );
-            if ($expectsJson) {
-                $respondAnswerJson(
-                    422,
-                    'rejected',
-                    $clearMessage,
-                    [],
-                    (int)$questionId
-                );
-            }
-            $_SESSION['flash']['answer_submission_draft'] = [
-                'question_id' => (int)$questionId,
-                'answer_text' => $answerText,
-            ];
-            $_SESSION['flash']['answer_rejection_reason'] =
-                $clearMessage;
-            header('Location: ' . $buildAnswerUrl(
-                (int)$questionId,
-                $searchQuery,
-                $selectedCategory,
-                array_merge($redirectPageExtra, ['error' => 'rejected'])
-            ));
-            exit();
-        }
+        $isRejectedAnswer =$gmResult['decision'] === 'REJECT';
+        $publicationStatus =$isRejectedAnswer ? 'REJECTED' : 'APPROVED';
 
-        $publicationStatus = ($answerDecision['result'] ?? '') === 'ACCEPT'
-            ? 'APPROVED'
-            : 'PENDING';
+        $moderation = [
+            'ok' => true,
+            'api_status' => 'ok',
+            'model' => $gmResult['model'],
+            'moderation' => [
+                'decision' => $publicationStatus,
+                'reason' => $gmResult['reason'],
+                'confidence' => null,
+                'category' => $gmResult['category'],
+                'violations' => $isRejectedAnswer ? [$gmResult['safety_status']] : [],
+            ],
+        ];
+
         $validation = collegeValidationResult(
             'answer',
-            $publicationStatus === 'APPROVED' ? 'RELEVANT' : 'REVIEW_REQUIRED',
+            $isRejectedAnswer ? 'IRRELEVANT' : 'RELEVANT',
             (string)($question['category'] ?? 'Unknown'),
-            (string)($moderation['api_status'] ?? 'groq_knowledge_base'),
-            $moderation['model'] ?? null
+            'groq_ai',
+            $gmResult['model']
         );
+        $validation['reason'] =$gmResult['reason'];
 
         /*
          * INSERT ANSWER
@@ -836,16 +707,6 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             throw new RuntimeException('Answer insert did not affect exactly one row.');
         }
 
-        if ($publicationStatus === 'PENDING') {
-            moderationStoreReportedAnswer(
-                $conn,
-                $answerId,
-                (int)$currentUserId,
-                (string)($answerDecision['explanation'] ?? 'The answer requires administrator verification.'),
-                $moderation
-            );
-        }
-
         /*
          * RECORD AI MODERATION HISTORY
          */
@@ -891,19 +752,21 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         synchronizeUserPoints($conn, (int)$currentUserId);
 
         $conn->commit();
-        $submissionMessage = $publicationStatus === 'PENDING' &&
-                empty($moderation['ok'])
-            ? 'Your submission has been received and is awaiting administrator verification. It is not publicly visible yet.'
-            : ($publicationStatus === 'APPROVED'
-                ? 'Your answer has been submitted successfully!'
-                : 'Your answer has been received and is awaiting administrator verification. It is not publicly visible yet.');
+        if ($isRejectedAnswer) {$_SESSION['flash']['answer_submission_draft'] = [
+                'question_id' => (int)$questionId,
+                'answer_text' => $answerText,
+            ];
+            $_SESSION['flash']['answer_rejection_reason'] =$gmResult['reason'];
+            header('Location: ' . $buildAnswerUrl(
+                (int)$questionId,
+                $searchQuery,$selectedCategory,
+                array_merge($redirectPageExtra, ['error' => 'rejected'])
+            ));
+            exit();
+        }
+
         $redirectAfterSuccessfulAnswer(
-            (string)$validation['category'],
-            $publicationStatus === 'APPROVED'
-                ? (string)$answerDecision['explanation']
-                : 'Your answer was submitted for moderator review.',
-            $publicationStatus === 'APPROVED' ? 'approved' : 'review',
-            $submissionMessage
+            (string)$validation['category'],$gmResult['reason']
         );
 
     } catch (Throwable $ex) {

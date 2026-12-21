@@ -33,6 +33,7 @@ if ($userId <= 0) {
 
 require_once __DIR__ . '/includes/ai_helpers.php';
 require_once __DIR__ . '/includes/ai_validation.php';
+require_once __DIR__ . '/includes/groq_moderator.php';
 require_once __DIR__ . '/includes/question_hashtags.php';
 require_once __DIR__ . '/includes/content_moderation.php';
 
@@ -245,7 +246,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         }
     }
 
-    if ($errors === []) {
+        if ($errors === []) {
 
         $connection = db();
 
@@ -265,243 +266,69 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 );
             }
 
-            /* AI validation must approve both the title and description before saving. */
+            /* AI validation using standalone Groq moderator (openai/gpt-oss-20b) */
 
             if (groqRateLimitAllowed($userId, 'question')) {
-                $pairPrecheck = moderationValidateQuestionPair(
-                    $old['title'],
-                    $old['body']
-                );
-                $localPrecheck = $pairPrecheck['decision'] === 'REJECT'
-                    ? [
-                        'matched' => true,
-                        'violation' => 'title_description_validation',
-                        'reason' => (string)$pairPrecheck['reason'],
-                        'title_relevant' => (bool)$pairPrecheck['title_relevant'],
-                        'description_relevant' => (bool)$pairPrecheck['description_relevant'],
-                        'title_meaningful' => (bool)$pairPrecheck['title_meaningful'],
-                        'description_meaningful' => (bool)$pairPrecheck['description_meaningful'],
-                        'title_description_related' => (bool)$pairPrecheck['topic_match'],
-                        'contains_unrelated_question' => !(bool)$pairPrecheck['topic_match'],
-                        'title_abusive' => (bool)$pairPrecheck['title_abusive'],
-                        'description_abusive' => (bool)$pairPrecheck['description_abusive'],
-                    ]
-                    : $questionIntentPrecheck(
-                        $old['title'] . "\n" . $old['body']
-                    );
-                if (!empty($localPrecheck['matched'])) {
-                    $moderation = [
-                        'ok' => true,
-                        'api_status' => 'local_semantic_precheck',
-                        'model' => 'multilingual-local-precheck',
-                        'moderation' => [
-                            'content_type' => 'question',
-                            'decision' => 'REJECTED',
-                            'validation_decision' => 'REJECT',
-                            'category' => collegeKnowledgeBaseCategory($selectedCategory) === 'CAMPUS_LIFE'
-                                ? 'Campus Life'
-                                : ucfirst(strtolower((string)collegeKnowledgeBaseCategory($selectedCategory))),
-                            'confidence' => 0.96,
-                            'reason' => (string)$localPrecheck['reason'],
-                            'violations' => [(string)$localPrecheck['violation']],
-                            'is_college_related' => false,
-                            'is_relevant_to_selected_category' => false,
-                            'is_meaningful' => false,
-                            'is_spam' => false,
-                            'is_vulgar' => $localPrecheck['violation'] === 'abusive_or_vulgar',
-                            'is_abusive' => in_array(
-                                $localPrecheck['violation'],
-                                ['abusive_or_vulgar', 'disrespectful_claim', 'targeted_insult', 'negative_college_or_event', 'negative_event_statement'],
-                                true
-                            ),
-                            'is_hateful' => false,
-                            'is_threatening' => false,
-                            'is_harassing' => false,
-                            'title_relevant' => (bool)($localPrecheck['title_relevant'] ?? false),
-                            'description_relevant' => (bool)($localPrecheck['description_relevant'] ?? false),
-                            'title_meaningful' => (bool)($localPrecheck['title_meaningful'] ?? false),
-                            'description_meaningful' => (bool)($localPrecheck['description_meaningful'] ?? false),
-                            'title_description_related' => (bool)($localPrecheck['title_description_related'] ?? false),
-                            'contains_unrelated_question' => (bool)($localPrecheck['contains_unrelated_question'] ?? false),
-                            'title_abusive' => (bool)($localPrecheck['title_abusive'] ?? false),
-                            'description_abusive' => (bool)($localPrecheck['description_abusive'] ?? false),
-                        ],
-                    ];
-                } else {
-                    $moderation = moderateQuestion(
-                        $old['title'],
-                        $old['body'],
-                        [],
-                        $selectedCategory
-                    );
-                }
-            } else {
-                $moderation = groqModerationFailure(
+                $gmResult = gmModerate(
                     'question',
-                    'rate_limited'
+                    $selectedCategory,
+                    $old['title'] . "\n\n" . $old['body'],
+                    ['title' => $old['title'], 'details' => $old['body']]
                 );
+            } else {
+                $gmResult = [
+                    'ok' => false,
+                    'decision' => 'API_ERROR',
+                    'publication_status' => null,
+                    'safety_status' => 'API_ERROR',
+                    'detected_language' => 'Unknown',
+                    'category' => $selectedCategory,
+                    'reason' => 'AI validation is busy right now. Please wait a moment and retry.',
+                    'model' => gmEnv('GROQ_MODEL', 'openai/gpt-oss-20b'),
+                    'api_status' => 'rate_limited',
+                ];
             }
 
             error_log(
                 'Question AI validation status: ' .
-                ($moderation['api_status'] ?? 'unknown')
-            );
-            $questionDecision = collegeQuestionKnowledgeBaseDecision(
-                $moderation,
-                $selectedCategory
+                ($gmResult['api_status'] ?? 'unknown') .
+                ' | decision: ' . ($gmResult['decision'] ?? 'unknown')
             );
 
-            /* Save only an explicit AI acceptance. */
+            /* 1. API ERROR — Do not publish or flag as abuse */
 
-            if (($questionDecision['result'] ?? '') === 'API_ERROR') {
-                try {
-                    $connection->beginTransaction();
-                    $insert = $connection->prepare(
-                        "INSERT INTO questions
-                         (user_id, question_title, question_description, category, status, publication_status, created_at)
-                         VALUES (:user_id, :title, :description, :category, 'Pending', 'PENDING', NOW())"
-                    );
-                    $insert->execute([
-                        ':user_id' => $userId,
-                        ':title' => $old['title'],
-                        ':description' => $old['body'],
-                        ':category' => $selectedCategory,
-                    ]);
-                    $questionId = (int)$connection->lastInsertId();
-                    moderationStoreReportedQuestion(
-                        $connection,
-                        $questionId,
-                        $userId,
-                        'AI moderation was unavailable; the submission requires administrator review.',
-                        groqModerationFailure('question', 'FAILED')
-                    );
-                    recordModerationEvent(
-                        $connection,
-                        'question',
-                        $questionId,
-                        'AI',
-                        'PENDING',
-                        groqModerationFailure('question', 'FAILED'),
-                        null,
-                        null,
-                        ['detected_language' => moderationDetectedLanguage($old['title'] . ' ' . $old['body'])]
-                    );
-                    $connection->commit();
-                } catch (Throwable $storageError) {
-                    if ($connection->inTransaction()) {
-                        $connection->rollBack();
-                    }
-                    error_log('Question moderation-review storage failed: ' . get_class($storageError));
-                }
-                $errors[] = 'AI moderation is temporarily unavailable. Your question was withheld for administrator review.';
-            } elseif (($questionDecision['result'] ?? '') === 'REJECT') {
-                try {
-                    $connection->beginTransaction();
-                    $insert = $connection->prepare(
-                        "INSERT INTO questions
-                         (user_id, question_title, question_description, category, status, publication_status, created_at)
-                         VALUES (:user_id, :title, :description, :category, 'Pending', 'REJECTED', NOW())"
-                    );
-                    $insert->execute([
-                        ':user_id' => $userId,
-                        ':title' => $old['title'],
-                        ':description' => $old['body'],
-                        ':category' => $selectedCategory,
-                    ]);
-                    $questionId = (int)$connection->lastInsertId();
-                    moderationStoreReportedQuestion(
-                        $connection,
-                        $questionId,
-                        $userId,
-                        (string)($questionDecision['explanation'] ?? 'The question was rejected by AI moderation.'),
-                        $moderation
-                    );
-                    recordModerationEvent(
-                        $connection,
-                        'question',
-                        $questionId,
-                        'AI',
-                        'REJECTED',
-                        $moderation,
-                        null,
-                        null,
-                        ['detected_language' => moderationDetectedLanguage($old['title'] . ' ' . $old['body'])]
-                    );
-                    $connection->commit();
-                } catch (Throwable $storageError) {
-                    if ($connection->inTransaction()) {
-                        $connection->rollBack();
-                    }
-                    error_log('Rejected question storage failed: ' . get_class($storageError));
-                }
-                $errors[] = moderationClearRejectionMessage(
-                    $moderation,
-                    ['content_type' => 'question']
-                );
+            if (!$gmResult['ok'] || ($gmResult['decision'] ?? '') === 'API_ERROR') {
+                $errors[] = (string)($gmResult['reason'] ?? 'AI moderation is temporarily unavailable. Please try again.');
 
-            } elseif (($questionDecision['result'] ?? '') === 'REVIEW_REQUIRED') {
-                try {
-                    $connection->beginTransaction();
-                    $insert = $connection->prepare(
-                        "INSERT INTO questions
-                         (user_id, question_title, question_description, category, status, publication_status, created_at)
-                         VALUES (:user_id, :title, :description, :category, 'Pending', 'PENDING', NOW())"
-                    );
-                    $insert->execute([
-                        ':user_id' => $userId,
-                        ':title' => $old['title'],
-                        ':description' => $old['body'],
-                        ':category' => $selectedCategory,
-                    ]);
-                    $questionId = (int)$connection->lastInsertId();
-                    moderationStoreReportedQuestion(
-                        $connection,
-                        $questionId,
-                        $userId,
-                        (string)($questionDecision['explanation'] ?? 'The question requires administrator review.'),
-                        $moderation
-                    );
-                    recordModerationEvent(
-                        $connection,
-                        'question',
-                        $questionId,
-                        'AI',
-                        'PENDING',
-                        $moderation,
-                        null,
-                        null,
-                        ['detected_language' => moderationDetectedLanguage($old['title'] . ' ' . $old['body'])]
-                    );
-                    $connection->commit();
-                } catch (Throwable $storageError) {
-                    if ($connection->inTransaction()) {
-                        $connection->rollBack();
-                    }
-                    error_log('Question review storage failed: ' . get_class($storageError));
-                }
-                $errors[] = 'AI moderation requires administrator review. Your question was not submitted.';
-            } elseif (($questionDecision['result'] ?? '') === 'ACCEPT') {
+            } else {
+                $isRejected = ($gmResult['decision'] ?? '') === 'REJECT';
+                $publicationStatus = $isRejected ? 'REJECTED' : 'APPROVED';
+                $detectedLanguage = (string)($gmResult['detected_language'] ?? 'Unknown');
 
-                $publicationStatus = 'APPROVED';
-                $moderationCategory = collegeKnowledgeBaseCategory(
-                    (string)($moderation['moderation']['category'] ?? '')
-                );
-                if ($moderationCategory !== null) {
-                    $selectedCategory = $moderationCategory === 'CAMPUS_LIFE'
-                        ? 'Campus Life'
-                        : ucwords(strtolower(str_replace('_', ' ', $moderationCategory)));
-                }
+                $moderation = [
+                    'ok' => true,
+                    'api_status' => 'ok',
+                    'model' => $gmResult['model'],
+                    'moderation' => [
+                        'decision' => $publicationStatus,
+                        'reason' => $gmResult['reason'],
+                        'confidence' => null,
+                        'category' => $gmResult['category'],
+                        'violations' => $isRejected ? [$gmResult['safety_status']] : [],
+                    ],
+                ];
+
                 $validation = collegeValidationResult(
                     'question',
-                    'RELEVANT_AND_SUPPORTED',
+                    $isRejected ? 'IRRELEVANT' : 'RELEVANT_AND_SUPPORTED',
                     $selectedCategory,
-                    'xai_knowledge_base',
-                    $moderation['model'] ?? null
+                    'groq_ai',
+                    $gmResult['model']
                 );
-
-                /* SAVE QUESTION */
+                $validation['reason'] = $gmResult['reason'];
 
                 $connection->beginTransaction();
+
                 $accountStatusStmt = $connection->prepare(
                     'SELECT status FROM users WHERE user_id = :user_id FOR UPDATE'
                 );
@@ -521,6 +348,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                         'Your account has been suspended. Contact the administrator.';
                     redirect('login.php');
                 }
+
+                /* SAVE QUESTION (BOTH APPROVED AND REJECTED) */
 
                 $insert = $connection->prepare(
                     "INSERT INTO questions
@@ -550,35 +379,33 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     ':question_title' => $old['title'],
                     ':question_description' => $old['body'],
                     ':category' => $selectedCategory,
-                    ':status' => 'Pending',
+                    ':status' => $isRejected ? 'Rejected' : 'Pending',
                     ':publication_status' => $publicationStatus,
                 ]);
 
                 $questionId = (int)$connection->lastInsertId();
 
                 if ($insert->rowCount() !== 1 || $questionId <= 0) {
-                    throw new RuntimeException(
-                        'Question could not be inserted.'
-                    );
+                    throw new RuntimeException('Question could not be inserted.');
                 }
 
-                if ($publicationStatus === 'PENDING') {
+                if ($isRejected) {
                     moderationStoreReportedQuestion(
                         $connection,
                         $questionId,
                         $userId,
-                        (string)($questionDecision['explanation'] ?? 'The question requires administrator verification.'),
+                        (string)$gmResult['reason'],
                         $moderation
                     );
+                } else {
+                    generateAndStoreQuestionHashtags(
+                        $connection,
+                        $questionId,
+                        $old['title'],
+                        $old['body'],
+                        $selectedCategory
+                    );
                 }
-
-                generateAndStoreQuestionHashtags(
-                    $connection,
-                    $questionId,
-                    $old['title'],
-                    $old['body'],
-                    $selectedCategory
-                );
 
                 /* RECORD AI MODERATION EVENT */
 
@@ -591,7 +418,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     $moderation,
                     null,
                     null,
-                    ['detected_language' => moderationDetectedLanguage($old['title'] . ' ' . $old['body'])]
+                    ['detected_language' => $detectedLanguage]
                 );
 
                 /* RECORD COLLEGE VALIDATION */
@@ -603,25 +430,17 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     $validation
                 );
 
-                /* COMMIT TRANSACTION */
-
                 $connection->commit();
 
-                /* SUCCESS MESSAGE */
-
-                set_flash(
-                    'success',
-                    $publicationStatus === 'APPROVED'
-                        ? 'Question submitted successfully!'
-                        : 'Your submission has been received and is awaiting administrator verification. It is not publicly visible yet.'
-                );
-
-                redirect('question-history.php');
+                if ($isRejected) {
+                    $errors[] = 'Your question was rejected by AI moderation and sent to the admin audit log: ' . $gmResult['reason'];
+                } else {
+                    set_flash('success', 'Question submitted successfully!');
+                    redirect('question-history.php');
+                }
             }
 
         } catch (Throwable $exception) {
-
-            /* ROLLBACK */
 
             if (
                 isset($connection) &&
@@ -630,8 +449,6 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             ) {
                 $connection->rollBack();
             }
-
-            /* SAFE ERROR LOGGING */
 
             $privateValues = array_values(array_filter([
                 $old['title'],
@@ -656,12 +473,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             );
 
             if ($exception instanceof InvalidArgumentException) {
-
                 $errors[] =
                     'Your form has expired or was already submitted. Please refresh the page and try again.';
-
             } else {
-
                 $errors[] =
                     'Something went wrong while submitting your question. Please try again later.';
             }
