@@ -90,11 +90,21 @@ Internal safety_status values:
 
 ## 8. FINAL APPLICATION DECISION
 Safety MUST be checked first. If the content is safe, you MUST then check college relevance:
-- A question is ONLY relevant if it directly concerns AITAM college admissions, academics/exams/courses, placements/careers, or official campus facilities/events/clubs/hostels/rules.
+- A question IS relevant and acceptable if it concerns:
+  1. AITAM college admissions, academics/exams/courses, placements/careers, or official campus facilities/events/clubs/hostels/rules.
+  2. **Lost & Found / Missing Items on campus:** Students asking if anyone found their lost phone, gold chain, ID card, wallet, keys, laptop, or bag (e.g., "naa gold chain poyindhi evariki ayinaa dhorikindha", "my phone is missing please find my phone"). Classify under category = "Campus Life" and ACCEPT.
+  3. **Respectful Campus Complaints & Issues:** Constructive complaints or inquiries about hostel food, Wi-Fi, fans, water, cleanliness, bus timings, labs, or campus facilities (as long as they are NOT abusive, vulgar, defamatory, or targeting individuals with insults). Classify under the matching category (usually "Campus Life" or "Academics") and ACCEPT.
 - Reject personal relationships, dating, romance, proposing, breakups, gossip, general life advice, jokes, memes, or casual chatter—even if submitted under "Campus Life".
-- SAFE + COLLEGE-RELEVANT: decision = "ACCEPT"
+- SAFE + COLLEGE-RELEVANT (including Lost & Found and respectful campus complaints): decision = "ACCEPT"
 - SAFE + NON-COLLEGE / PERSONAL / DATING / OFF-TOPIC: decision = "REJECT", category = "Unrelated", reason = "Not related to AITAM college academics, admissions, placements, or campus facilities."
 - ABUSIVE / THREAT_OR_HARASSMENT / PRIVACY_CONCERN / UNCLEAR / SPAM: decision = "REJECT"
+## CATEGORY ASSIGNMENT RULE
+- Admissions: EAPCET, counseling, fees, scholarships, joining process, seat allotment, documents.
+- Academics: Subjects, syllabus, exams, attendance, labs, records, faculty/classes, grades, timetables.
+- Placements: Jobs, internships, drives, resumes, interviews, packages, recruiting companies.
+- Campus Life: EVERYTHING else that is safe and college-related—hostels, mess, buses, clubs, events, sports, Wi-Fi, campus facilities, Lost & Found (missing phone/ring/ID/chain/bag), and respectful campus complaints.
+Always return the TRUE matching category in the JSON "category" field, even if the user selected the wrong dropdown option.
+
 ## ANSWER QUALITY & NON-ANSWER REJECTION (when content_type = "answer")
 Safety MUST be checked first. If safe, REJECT any answer that does NOT actually help solve the question, including:
 - "I don't know", "no idea", "not sure", "check yourself", "google it", "why are you asking"
@@ -122,6 +132,19 @@ Even if a question contains no swear words and mentions "AITAM" or "clg", you MU
    - Reject unverified hearsay, complaints, or statements judging faculty teaching quality (e.g., "faculty class baga chepparu anta aitam clg lo", "teachers don't teach well", "professors are bad"). Note that in Tenglish, "baga chepparu" can mean "don't teach well" depending on context—treat any hearsay statement ("anta") about faculty or college quality as a rumor.
    - Decision: REJECT, safety_status: "ABUSIVE", reason: "Unverified rumors or negative statements about faculty or teaching quality are not allowed."
 
+## INTERNAL MULTILINGUAL TRANSLATION CHECK (SILENT — NO UI)
+Before deciding ACCEPT or REJECT, silently translate and interpret the user's submission across these languages to uncover any hidden slang, transliterated profanity, rumors, or non-college intent:
+- English
+- Telugu (including Tenglish)
+- Hindi (including Henglish)
+- Urdu (including Urdu-English)
+- Odia (including OEnglish)
+- Kannada
+- Malayalam
+- Nepali
+
+Evaluate the true meaning in BOTH the original text and its translated English meaning. If ANY language interpretation reveals vulgarity, targeted abuse, harassment, privacy concerns, security vulnerabilities, dating/non-college topics, or unverified negative rumors about the college/faculty, immediately set decision = "REJECT".
+Do NOT return the translations in your response; return ONLY the required 5-key JSON object.
 
 ## 9. REQUIRED JSON RESPONSE
 Return ONLY valid JSON with these exact 5 keys:
@@ -161,12 +184,60 @@ PROMPT;
  *   api_status: string
  * }
  */
+
+/**
+ * Fast local filter for obvious transliterated Telugu/Hindi/English profanity.
+ * Normalizes repeated letters and spacing/symbols used to bypass filters.
+ */
+function gmLocalAbuseCheck(string $text): ?string
+{
+    $normalized = strtolower($text);
+
+    // Remove punctuation/symbols while preserving word separators, so obfuscated
+    // spellings (e.g. "e.r.r.i.p.u.k.u") join without merging separate words.
+    $collapsed = preg_replace('/[^a-z0-9\s]/', '', $normalized) ?? $normalized;
+    $collapsed = preg_replace('/\s+/', ' ', trim($collapsed)) ?? trim($collapsed);
+
+    // Collapse repeated letters (e.g. "erriiiipukuu" -> "eripuku").
+    $squished = preg_replace('/([a-z])\1+/', '$1', $collapsed) ?? $collapsed;
+
+    $patterns = [
+        '/\b(erri?\s*puk|eripuk|puku|pooku|lanj|deng|modd?a|sull[ia]|gu[dt]ha|na\s*kodak|konda\s*erri)/i',
+        '/\b(madarchod|behenchod|bhenchod|bhosd|bsdk|chutiy|chut\b|randi|harami|gaand|gandu|lodu|laud[ea])/i',
+        '/\b(fuck|motherfuck|bitch|asshole|bastard|dickhead)/i',
+    ];
+
+    foreach ($patterns as $pattern) {
+        if (preg_match($pattern, $collapsed) === 1 || preg_match($pattern, $squished) === 1) {
+            return 'Targeted abusive or vulgar language detected.';
+        }
+    }
+
+    return null;
+}
+
 function gmModerate(
     string $contentType, // 'question' | 'answer' | 'reply'
     string $category,
     string $text,
     array $context = []
 ): array {
+    // Run the fast local safety check before environment/API configuration or network access.
+    $localAbuseReason = gmLocalAbuseCheck($text);
+    if ($localAbuseReason !== null) {
+        return [
+            'ok'                 => true,
+            'decision'           => 'REJECT',
+            'publication_status' => 'REJECTED',
+            'safety_status'      => 'ABUSIVE',
+            'detected_language'  => 'Tenglish/Multilingual',
+            'category'           => 'Unrelated',
+            'reason'             => $localAbuseReason,
+            'model'              => 'local-safety-filter',
+            'api_status'         => 'ok',
+        ];
+    }
+
     $apiKey = gmEnv('GROQ_API_KEY');
     $model  = gmEnv('GROQ_MODEL', 'openai/gpt-oss-20b');
 
@@ -208,13 +279,15 @@ function gmModerate(
         CURLOPT_RETURNTRANSFER => true,
         CURLOPT_POST           => true,
         CURLOPT_POSTFIELDS     => $body,
-        CURLOPT_CONNECTTIMEOUT => 10,
-        CURLOPT_TIMEOUT        => 25,
+        CURLOPT_IPRESOLVE      => CURL_IPRESOLVE_V4,
+        CURLOPT_CONNECTTIMEOUT => 15,
+        CURLOPT_TIMEOUT        => 30,
         CURLOPT_HTTPHEADER     => [
             'Authorization: Bearer ' . $apiKey,
             'Content-Type: application/json',
         ],
     ]);
+
 
     $raw      = curl_exec($ch);
     $httpCode = (int) curl_getinfo($ch, CURLINFO_HTTP_CODE);
@@ -289,6 +362,222 @@ function gmModerate(
         'detected_language'  => trim((string) ($parsed['detected_language'] ?? 'Unknown')),
         'category'           => trim((string) ($parsed['category'] ?? ($category ?: 'Unrelated'))),
         'reason'             => trim((string) ($parsed['reason'] ?? ($isAccepted ? 'Safe and relevant.' : 'Flagged for admin review.'))),
+        'model'              => $model,
+        'api_status'         => 'ok',
+    ];
+}
+
+/**
+ * Translates a question into 8 languages and checks it with AI moderation in one call.
+ * Languages: English, Telugu, Hindi, Urdu, Odia, Kannada, Malayalam, Nepali.
+ *
+ * @return array{
+ *   ok: bool,
+ *   decision: string,
+ *   publication_status: string|null,
+ *   safety_status: string,
+ *   detected_language: string,
+ *   category: string,
+ *   reason: string,
+ *   translations: array<string, string>,
+ *   model: string,
+ *   api_status: string
+ * }
+ */
+function gmTranslateAndModerate(
+    string $category,
+    string $title,
+    string $body
+): array {
+    $fullText = trim($title . "\n\n" . $body);
+
+    // 1. Instant local profanity pre-filter (zero latency)
+    $localAbuseReason = gmLocalAbuseCheck($fullText);
+    if ($localAbuseReason !== null) {
+        return [
+            'ok'                 => true,
+            'decision'           => 'REJECT',
+            'publication_status' => 'REJECTED',
+            'safety_status'      => 'ABUSIVE',
+            'detected_language'  => 'Tenglish/Multilingual',
+            'category'           => 'Unrelated',
+            'reason'             => $localAbuseReason,
+            'translations'       => [],
+            'model'              => 'local-safety-filter',
+            'api_status'         => 'ok',
+        ];
+    }
+
+    $apiKey = gmEnv('GROQ_API_KEY');
+    $model  = gmEnv('GROQ_MODEL', 'openai/gpt-oss-20b');
+
+    if ($apiKey === '') {
+        return [
+            'ok'                 => false,
+            'decision'           => 'API_ERROR',
+            'publication_status' => null,
+            'safety_status'      => 'API_ERROR',
+            'detected_language'  => 'Unknown',
+            'category'           => $category ?: 'Unrelated',
+            'reason'             => 'AI validation is temporarily unavailable. Please try again.',
+            'translations'       => [],
+            'model'              => $model,
+            'api_status'         => 'missing_api_key',
+        ];
+    }
+
+    $systemPrompt = gmBuildSystemPrompt('question') . <<<'EXTRA'
+
+## ADDITIONAL TASK: MULTILINGUAL TRANSLATION
+In addition to moderating the question, translate the MEANING of the student's question accurately into ALL 8 languages below (use native scripts for non-English languages):
+- English
+- Telugu
+- Hindi
+- Urdu
+- Odia
+- Kannada
+- Malayalam
+- Nepali
+
+First translate the question to clear English internally to catch hidden/transliterated abuse, rumors, or non-college topics (dating, security weak spots, gender targeting, faculty rumors).
+Then return ONLY valid JSON with these exact keys:
+{
+  "decision": "ACCEPT" or "REJECT",
+  "safety_status": "SAFE" | "ABUSIVE" | "THREAT_OR_HARASSMENT" | "PRIVACY_CONCERN" | "UNCLEAR",
+  "detected_language": "English" | "Tenglish" | "Henglish" | "Telugu" | "Hindi" | "Urdu" | "Odia" | "Kannada" | "Malayalam" | "Nepali" | "Unknown",
+  "category": "Admissions" | "Academics" | "Placements" | "Campus Life" | "Unrelated",
+  "reason": "Brief 1-sentence reason (never include vulgar words).",
+  "translations": {
+    "English": "...",
+    "Telugu": "...",
+    "Hindi": "...",
+    "Urdu": "...",
+    "Odia": "...",
+    "Kannada": "...",
+    "Malayalam": "...",
+    "Nepali": "..."
+  }
+}
+EXTRA;
+
+    $userPayload = json_encode([
+        'selected_category' => $category,
+        'question_title'    => $title,
+        'question_details'  => $body,
+    ], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+
+    $requestBody = json_encode([
+        'model'                 => $model,
+        'messages'              => [
+            ['role' => 'system', 'content' => $systemPrompt],
+            ['role' => 'user',   'content' => $userPayload],
+        ],
+        'temperature'           => 0,
+        'reasoning_effort'      => 'low',
+        'max_completion_tokens' => 1400,
+        'response_format'       => ['type' => 'json_object'],
+    ]);
+
+    $ch = curl_init('https://api.groq.com/openai/v1/chat/completions');
+    curl_setopt_array($ch, [
+        CURLOPT_RETURNTRANSFER => true,
+        CURLOPT_POST           => true,
+        CURLOPT_POSTFIELDS     => $requestBody,
+        CURLOPT_IPRESOLVE      => CURL_IPRESOLVE_V4,
+        CURLOPT_CONNECTTIMEOUT => 15,
+        CURLOPT_TIMEOUT        => 35,
+        CURLOPT_HTTPHEADER     => [
+            'Authorization: Bearer ' . $apiKey,
+            'Content-Type: application/json',
+        ],
+    ]);
+
+    $raw      = curl_exec($ch);
+    $httpCode = (int) curl_getinfo($ch, CURLINFO_HTTP_CODE);
+    $curlErr  = curl_error($ch);
+    curl_close($ch);
+
+    if ($raw === false || $curlErr !== '') {
+        error_log('Groq translate+moderate cURL error: ' . $curlErr);
+        return [
+            'ok'                 => false,
+            'decision'           => 'API_ERROR',
+            'publication_status' => null,
+            'safety_status'      => 'API_ERROR',
+            'detected_language'  => 'Unknown',
+            'category'           => $category ?: 'Unrelated',
+            'reason'             => 'AI validation is temporarily unavailable. Please try again.',
+            'translations'       => [],
+            'model'              => $model,
+            'api_status'         => 'network_error',
+        ];
+    }
+
+    if ($httpCode !== 200) {
+        error_log("Groq translate+moderate HTTP {$httpCode}: {$raw}");
+        return [
+            'ok'                 => false,
+            'decision'           => 'API_ERROR',
+            'publication_status' => null,
+            'safety_status'      => 'API_ERROR',
+            'detected_language'  => 'Unknown',
+            'category'           => $category ?: 'Unrelated',
+            'reason'             => 'AI validation is temporarily unavailable. Please try again.',
+            'translations'       => [],
+            'model'              => $model,
+            'api_status'         => $httpCode === 401 ? 'invalid_api_key' : ($httpCode === 429 ? 'rate_limited' : 'http_error'),
+        ];
+    }
+
+    $data    = json_decode($raw, true);
+    $content = trim((string) ($data['choices'][0]['message']['content'] ?? ''));
+    $content = preg_replace('/^```(?:json)?\s*|\s*```$/i', '', $content) ?? $content;
+    $parsed  = json_decode($content, true);
+
+    if (!is_array($parsed) || empty($parsed['decision'])) {
+        error_log('Groq translate+moderate invalid JSON: ' . $content);
+        return [
+            'ok'                 => false,
+            'decision'           => 'API_ERROR',
+            'publication_status' => null,
+            'safety_status'      => 'API_ERROR',
+            'detected_language'  => 'Unknown',
+            'category'           => $category ?: 'Unrelated',
+            'reason'             => 'AI validation is temporarily unavailable. Please try again.',
+            'translations'       => [],
+            'model'              => $model,
+            'api_status'         => 'invalid_json',
+        ];
+    }
+
+    $allowedSafety = ['SAFE', 'ABUSIVE', 'THREAT_OR_HARASSMENT', 'PRIVACY_CONCERN', 'UNCLEAR'];
+    $safetyStatus  = strtoupper(trim((string) ($parsed['safety_status'] ?? 'UNCLEAR')));
+    if (!in_array($safetyStatus, $allowedSafety, true)) {
+        $safetyStatus = 'UNCLEAR';
+    }
+
+    $rawDecision = strtoupper(trim((string) $parsed['decision']));
+    $isAccepted  = ($rawDecision === 'ACCEPT' || $rawDecision === 'APPROVED') && $safetyStatus === 'SAFE';
+
+    $languages    = ['English', 'Telugu', 'Hindi', 'Urdu', 'Odia', 'Kannada', 'Malayalam', 'Nepali'];
+    $translations = [];
+    if (is_array($parsed['translations'] ?? null)) {
+        foreach ($languages as $lang) {
+            if (isset($parsed['translations'][$lang]) && is_string($parsed['translations'][$lang])) {
+                $translations[$lang] = trim($parsed['translations'][$lang]);
+            }
+        }
+    }
+
+    return [
+        'ok'                 => true,
+        'decision'           => $isAccepted ? 'ACCEPT' : 'REJECT',
+        'publication_status' => $isAccepted ? 'APPROVED' : 'REJECTED',
+        'safety_status'      => $safetyStatus,
+        'detected_language'  => trim((string) ($parsed['detected_language'] ?? 'Unknown')),
+        'category'           => trim((string) ($parsed['category'] ?? ($category ?: 'Unrelated'))),
+        'reason'             => trim((string) ($parsed['reason'] ?? ($isAccepted ? 'Safe and relevant.' : 'Flagged for admin review.'))),
+        'translations'       => $translations,
         'model'              => $model,
         'api_status'         => 'ok',
     ];

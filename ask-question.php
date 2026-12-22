@@ -351,6 +351,11 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
                 /* SAVE QUESTION (BOTH APPROVED AND REJECTED) */
 
+                $allowedCategories = ['Admissions', 'Academics', 'Placements', 'Campus Life'];
+                $finalCategory = in_array($gmResult['category'], $allowedCategories, true)
+                    ? $gmResult['category']
+                    : $selectedCategory;
+
                 $insert = $connection->prepare(
                     "INSERT INTO questions
                     (
@@ -378,7 +383,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     ':user_id' => $userId,
                     ':question_title' => $old['title'],
                     ':question_description' => $old['body'],
-                    ':category' => $selectedCategory,
+                    ':category' => $finalCategory,
                     ':status' => $isRejected ? 'Rejected' : 'Pending',
                     ':publication_status' => $publicationStatus,
                 ]);

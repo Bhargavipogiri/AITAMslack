@@ -542,7 +542,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $gmResult = groqRateLimitAllowed((int)$currentUserId, 'answer')
             ? gmModerate(
                 'answer',
-                (string)($question['category'] ?? ''),$answerText,
+                (string)($question['category'] ?? ''),
+                $answerText,
                 [
                     'question_title' => (string)$question['question_title'],
                     'question_details' => (string)$question['question_description'],
@@ -605,8 +606,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
          */
 
         $conn->beginTransaction();
+         $databaseDriver = strtolower((string)$conn->getAttribute(PDO::ATTR_DRIVER_NAME));
         $accountStatusStmt = $conn->prepare(
-            'SELECT status FROM users WHERE user_id = :user_id FOR UPDATE'
+             'SELECT status FROM users WHERE user_id = :user_id' .
+             ($databaseDriver === 'sqlite' ? '' : ' FOR UPDATE')
         );
         $accountStatusStmt->execute([':user_id' => $currentUserId]);
 
@@ -641,7 +644,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                AND publication_status IN (\'APPROVED\', \'PENDING\')
                AND answer_text = :answer_text
              LIMIT 1
-             FOR UPDATE'
+             ' . ($databaseDriver === 'sqlite' ? '' : 'FOR UPDATE')
         );
         $duplicateAnswerStmt->execute([
             'question_id' => $questionId,
@@ -749,17 +752,30 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             ]);
         }
 
-        synchronizeUserPoints($conn, (int)$currentUserId);
+        if (!$isRejectedAnswer) {
+            synchronizeUserPoints($conn, (int)$currentUserId);
+        }
 
         $conn->commit();
-        if ($isRejectedAnswer) {$_SESSION['flash']['answer_submission_draft'] = [
+        if ($isRejectedAnswer) {
+            $_SESSION['flash']['answer_submission_draft'] = [
                 'question_id' => (int)$questionId,
                 'answer_text' => $answerText,
             ];
-            $_SESSION['flash']['answer_rejection_reason'] =$gmResult['reason'];
+            $_SESSION['flash']['answer_rejection_reason'] = $gmResult['reason'];
+            if ($expectsJson) {
+                $respondAnswerJson(
+                    422,
+                    'rejected',
+                    (string)$gmResult['reason'],
+                    [],
+                    (int)$questionId
+                );
+            }
             header('Location: ' . $buildAnswerUrl(
                 (int)$questionId,
-                $searchQuery,$selectedCategory,
+                $searchQuery,
+                $selectedCategory,
                 array_merge($redirectPageExtra, ['error' => 'rejected'])
             ));
             exit();
@@ -769,11 +785,13 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             (string)$validation['category'],$gmResult['reason']
         );
 
-    } catch (Throwable $ex) {
+    } catch (Throwable $e) {
 
         if ($conn->inTransaction()) {
             $conn->rollBack();
         }
+
+        error_log('ANSWER SUBMIT ERROR: ' . $e->getMessage() . ' in ' . $e->getFile() . ':' . $e->getLine());
 
         if ($submissionToken !== null) {
             try {
@@ -815,7 +833,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             }
         }
 
-        $technicalMessage = $ex->getMessage();
+        $technicalMessage = $e->getMessage();
         if ($answerText !== '') {
             $technicalMessage = str_replace(
                 $answerText,
@@ -830,7 +848,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         ) ?? '';
         error_log(
             'Answer submission failed: ' .
-            get_class($ex) . ' (' . $ex->getCode() . '): ' .
+            get_class($e) . ' (' . $e->getCode() . '): ' .
             substr($technicalMessage, 0, 1000)
         );
 
